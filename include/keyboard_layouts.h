@@ -27,13 +27,11 @@ const char KEYBOARD_QWERTY_UPPER_ROW_1[] = "QWERTYUIOP";
 const char KEYBOARD_QWERTY_UPPER_ROW_2[] = "ASDFGHJKL@";
 const char KEYBOARD_QWERTY_UPPER_ROW_3[] = "ZXCVBNM._";
 
-// Numeric/Symbols Layout - 2 rows for WiFi passwords
-const char KEYBOARD_NUM_ROW_1[] = "1234567890";
-const char KEYBOARD_NUM_ROW_2[] = "!@#$%^&*()";
-const char KEYBOARD_NUM_ROW_3[] = "-+=[]{}:;'";
-
-// Numeric/Symbols Layout - Extended (not used for now)
-const char KEYBOARD_NUM_ROW_4[] = "<>/?\\|~`\"";
+// Numeric/Symbols Layout - 4 rows for WiFi passwords (spread out)
+const char KEYBOARD_NUM_ROW_1[] = "1234567";
+const char KEYBOARD_NUM_ROW_2[] = "890!@#$";
+const char KEYBOARD_NUM_ROW_3[] = "%^&*()-";
+const char KEYBOARD_NUM_ROW_4[] = "+=[]{}:;";
 
 // Numeric/Symbols Layout - Page 2 (Optional extended symbols)
 const char KEYBOARD_SYM_ROW_1[] = "~`|\\<>/?\"";

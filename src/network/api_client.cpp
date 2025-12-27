@@ -81,6 +81,7 @@ bool apiSendAuth(const AuthData& auth, APIResponse& outResponse) {
     const char* status = resp["status"] | "";
     outResponse.name = resp["name"] | "";
     outResponse.message = resp["message"] | "";
+    outResponse.type = resp["type"] | "";
     outResponse.code = statusCode;
 
     if (strcmp(status, "success") == 0) {

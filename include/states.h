@@ -94,14 +94,16 @@ struct APIResponse {
     bool success;
     String name;                // User full name
     String message;             // Response message
+    String type;                // WEJSCIE / WYJSCIE
     int code;                   // Error code (if any)
     
-    APIResponse() : success(false), name(""), message(""), code(0) {}
+    APIResponse() : success(false), name(""), message(""), type(""), code(0) {}
     
     void reset() {
         success = false;
         name = "";
         message = "";
+        type = "";
         code = 0;
     }
 };
@@ -126,6 +128,8 @@ struct SystemContext {
     unsigned long stateEnterTime;
     unsigned long lastTouchTime;
     unsigned long lastRFIDPoll;
+    unsigned long pinLockUntil;
+    uint8_t pinFailCount;
     
     // Flags
     bool isConnected;
@@ -142,6 +146,8 @@ struct SystemContext {
         stateEnterTime = 0;
         lastTouchTime = 0;
         lastRFIDPoll = 0;
+        pinLockUntil = 0;
+        pinFailCount = 0;
         isConnected = false;
         isProcessing = false;
         needsRedraw = true;

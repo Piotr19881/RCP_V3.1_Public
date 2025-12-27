@@ -22,6 +22,7 @@ void displayFillTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t
 void displaySetCursor(int16_t x, int16_t y);
 void displaySetTextColor(uint16_t color);
 void displaySetTextSize(uint8_t size);
+void displaySetTextWrap(bool wrap);
 void displayPrint(const char* text);
 void displayPrint(String text);
 void displayPrintln(const char* text);

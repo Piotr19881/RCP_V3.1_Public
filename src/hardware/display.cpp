@@ -156,6 +156,10 @@ void displaySetTextSize(uint8_t size) {
     tft.setTextSize(size);
 }
 
+void displaySetTextWrap(bool wrap) {
+    tft.setTextWrap(wrap);
+}
+
 // ===============================================
 // TEXT PRINTING WITH SPI PROTECTION
 // ===============================================

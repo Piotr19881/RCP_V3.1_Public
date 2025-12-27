@@ -1,5 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/queue.h>
 #include "config.h"
 #include "states.h"
 #include "ui_theme.h"
@@ -21,7 +24,6 @@
 
 void initHardware();
 void runTouchCalibration();
-void checkFactoryReset();
 void updateStateMachine();
 
 // State handlers
@@ -37,11 +39,254 @@ void handleStateProcessing();
 void handleStateResultSuccess();
 void handleStateResultError();
 
+// Background processing worker (async FTP + API)
+void ensureProcessingWorker();
+bool enqueueProcessingJob(const AuthData& auth, uint8_t* photoCopy, size_t photoSize, const String& filename, bool hasPhoto);
+void processingWorkerTask(void* param);
+uint8_t* copyPhotoBuffer(uint8_t* src, size_t size);
+void apiRequestTask(void* param);
+
+// Helpers
+String sanitizePolish(const String& input);
+String clipTextToWidth(String text, uint8_t size, uint16_t maxWidth);
+
 // ===============================================
 // GLOBAL CONTEXT
 // ===============================================
 
 SystemContext g_ctx;
+static volatile bool g_processingDone = false;
+static volatile bool g_processingSuccess = false;
+static APIResponse g_processingResponse;
+
+// ===============================================
+// HELPER FUNCTIONS
+// ===============================================
+
+String sanitizePolish(const String& input) {
+    String out = "";
+    size_t i = 0;
+    size_t len = input.length();
+    while (i < len) {
+        uint8_t c = input[i];
+        if (c < 0x80) {
+            out += (char)c;
+            i++;
+            continue;
+        }
+        if (i + 1 < len) {
+            uint8_t d = input[i + 1];
+            // Map common Polish UTF-8 sequences to ASCII equivalents
+            if (c == 0xC4) {
+                switch (d) {
+                    case 0x84: out += 'A'; break; // Ą
+                    case 0x85: out += 'a'; break; // ą
+                    case 0x86: out += 'C'; break; // Ć
+                    case 0x87: out += 'c'; break; // ć
+                    case 0x98: out += 'E'; break; // Ę
+                    case 0x99: out += 'e'; break; // ę
+                    default: break;
+                }
+                i += 2;
+                continue;
+            }
+            if (c == 0xC5) {
+                switch (d) {
+                    case 0x81: out += 'L'; break; // Ł
+                    case 0x82: out += 'l'; break; // ł
+                    case 0x83: out += 'N'; break; // Ń
+                    case 0x84: out += 'n'; break; // ń
+                    case 0x9A: out += 'S'; break; // Ś
+                    case 0x9B: out += 's'; break; // ś
+                    case 0xB9: out += 'Z'; break; // Ź
+                    case 0xBA: out += 'z'; break; // ź
+                    case 0xBB: out += 'Z'; break; // Ż
+                    case 0xBC: out += 'z'; break; // ż
+                    default: break;
+                }
+                i += 2;
+                continue;
+            }
+            if (c == 0xC3) {
+                if (d == 0x93) { out += 'O'; i += 2; continue; } // Ó
+                if (d == 0xB3) { out += 'o'; i += 2; continue; } // ó
+            }
+        }
+        // Skip unsupported multibyte sequences
+        i++;
+    }
+    return out;
+}
+
+String clipTextToWidth(String text, uint8_t size, uint16_t maxWidth) {
+    while (TEXT_WIDTH(text, size) > maxWidth && text.length() > 3) {
+        text.remove(text.length() - 1);
+    }
+    return text;
+}
+
+// ===============================================
+// BUZZER HELPERS
+// ===============================================
+
+inline void buzzerInit() {
+    pinMode(BUZZER_PIN, OUTPUT);
+    digitalWrite(BUZZER_PIN, LOW);
+}
+
+inline void buzzerOn() { digitalWrite(BUZZER_PIN, HIGH); }
+inline void buzzerOff() { digitalWrite(BUZZER_PIN, LOW); }
+
+void buzzerBeepPattern(int count, int onMs, int offMs) {
+    for (int i = 0; i < count; i++) {
+        buzzerOn();
+        delay(onMs);
+        buzzerOff();
+        if (offMs > 0 && i != count - 1) delay(offMs);
+    }
+}
+
+// ===============================================
+// API TASK (ASYNC AUTH)
+// ===============================================
+
+void apiRequestTask(void* param) {
+    AuthData auth = *(AuthData*)param;
+    delete (AuthData*)param;
+    
+    APIResponse resp;
+    bool ok = apiSendAuth(auth, resp);
+    if (!ok && resp.message.isEmpty()) {
+        resp.message = apiGetLastError();
+    }
+    
+    g_processingResponse = resp;
+    g_processingSuccess = ok && resp.success;
+    g_processingDone = true;
+    
+    vTaskDelete(nullptr);
+}
+
+struct ProcessingJob {
+    AuthData auth;
+    String filename;
+    uint8_t* photo;
+    size_t photoSize;
+    bool hasPhoto;
+};
+
+static QueueHandle_t g_processingQueue = nullptr;
+static TaskHandle_t g_processingTaskHandle = nullptr;
+
+// ===============================================
+// BACKGROUND WORKER HELPERS
+// ===============================================
+
+void ensureProcessingWorker() {
+    if (g_processingQueue == nullptr) {
+        g_processingQueue = xQueueCreate(2, sizeof(ProcessingJob*));
+        if (g_processingQueue == nullptr) {
+            DEBUG_PRINTLN("[WORKER] Queue creation failed");
+            return;
+        }
+    }
+
+    if (g_processingTaskHandle == nullptr) {
+        BaseType_t res = xTaskCreatePinnedToCore(
+            processingWorkerTask,
+            "procWorker",
+            8192,
+            nullptr,
+            1,
+            &g_processingTaskHandle,
+            1
+        );
+
+        if (res != pdPASS) {
+            DEBUG_PRINTLN("[WORKER] Task creation failed");
+            g_processingTaskHandle = nullptr;
+        }
+    }
+}
+
+uint8_t* copyPhotoBuffer(uint8_t* src, size_t size) {
+    if (src == nullptr || size == 0) {
+        return nullptr;
+    }
+
+    // Prefer PSRAM when available
+    uint8_t* dst = nullptr;
+    if (psramFound()) {
+        dst = static_cast<uint8_t*>(ps_malloc(size));
+    }
+    if (dst == nullptr) {
+        dst = static_cast<uint8_t*>(malloc(size));
+    }
+
+    if (dst) {
+        memcpy(dst, src, size);
+    }
+    return dst;
+}
+
+bool enqueueProcessingJob(const AuthData& auth, uint8_t* photoCopy, size_t photoSize, const String& filename, bool hasPhoto) {
+    ensureProcessingWorker();
+    if (g_processingQueue == nullptr) {
+        return false;
+    }
+
+    ProcessingJob* job = new ProcessingJob();
+    job->auth = auth;
+    job->filename = filename;
+    job->photo = photoCopy;
+    job->photoSize = photoSize;
+    job->hasPhoto = hasPhoto;
+
+    if (xQueueSend(g_processingQueue, &job, 0) != pdTRUE) {
+        delete job;
+        return false;
+    }
+    return true;
+}
+
+void processingWorkerTask(void* param) {
+    (void)param;
+    for (;;) {
+        ProcessingJob* job = nullptr;
+        if (xQueueReceive(g_processingQueue, &job, portMAX_DELAY) == pdTRUE && job != nullptr) {
+            bool ftpUploaded = false;
+
+            if (job->hasPhoto && job->photo != nullptr) {
+                ftpUploaded = ftpUploadPhoto(job->photo, job->photoSize, job->filename.c_str());
+                if (!ftpUploaded) {
+                    DEBUG_PRINTF("[WORKER] FTP failed: %s\n", ftpGetLastError().c_str());
+                }
+            }
+
+            if (job->photo != nullptr) {
+                free(job->photo);
+                job->photo = nullptr;
+            }
+
+            AuthData authToSend = job->auth;
+            if (ftpUploaded) {
+                authToSend.filename = job->filename;
+            } else {
+                authToSend.filename = "";
+            }
+
+            APIResponse resp;
+            bool apiOk = apiSendAuth(authToSend, resp);
+            if (!apiOk) {
+                DEBUG_PRINTF("[WORKER] API error: %s\n", apiGetLastError().c_str());
+            } else {
+                DEBUG_PRINTF("[WORKER] API status: %s (%d)\n", resp.success ? "success" : "denied", resp.code);
+            }
+
+            delete job;
+        }
+    }
+}
 
 // ===============================================
 // SETUP
@@ -74,6 +319,9 @@ void setup() {
     
     // Initialize hardware
     initHardware();
+
+    // Prepare background processing worker (async FTP + API)
+    ensureProcessingWorker();
     
     // Optional touch calibration (touch screen to start, or wait 3s to skip)
     displayClear(COLOR_BG_DARK);
@@ -97,9 +345,6 @@ void setup() {
     if (runCalibration) {
         runTouchCalibration();
     }
-    
-    // Check for factory reset (hold touch for 5s during boot)
-    checkFactoryReset();
     
     // Start with BOOT state
     g_ctx.changeState(STATE_BOOT);
@@ -132,6 +377,9 @@ void initHardware() {
         DEBUG_PRINTLN("[INIT] ERROR: Display init failed!");
         while(1) delay(100);
     }
+
+    // Initialize buzzer
+    buzzerInit();
     
     // Wait for display to be ready
     delay(200);
@@ -291,43 +539,6 @@ void runTouchCalibration() {
 }
 
 // ===============================================
-// FACTORY RESET CHECK
-// ===============================================
-
-void checkFactoryReset() {
-    DEBUG_PRINTLN("[RESET] Checking for factory reset request...");
-    
-    // Display prompt
-    displayClear(COLOR_BG_DARK);
-    displayPrintCentered("Przytrzymaj ekran", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-    displayPrintCentered("przez 5 sekund aby", 120, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-    displayPrintCentered("zresetowac ustawienia", 140, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-    
-    unsigned long startTime = millis();
-    unsigned long timeout = 3000; // Show message for 3 seconds
-    
-    while (millis() - startTime < timeout) {
-        touchUpdate();
-        
-        if (touchIsLongPress(TIMEOUT_FACTORY_RESET)) {
-            // Factory reset triggered!
-            DEBUG_PRINTLN("[RESET] Factory reset triggered!");
-            
-            displayClear(COLOR_ACCENT_RED);
-            displayPrintCentered("RESETOWANIE...", 100, FONT_SIZE_LARGE, COLOR_TEXT_WHITE);
-            
-            delay(1000);
-            storageFactoryReset();
-            // storageFactoryReset() will restart device
-        }
-        
-        delay(10);
-    }
-    
-    DEBUG_PRINTLN("[RESET] No factory reset requested");
-}
-
-// ===============================================
 // STATE MACHINE UPDATE
 // ===============================================
 
@@ -399,35 +610,44 @@ void handleStateBoot() {
         g_ctx.needsRedraw = false;
     }
     
-    // Wait a moment for display
     if (g_ctx.getStateElapsedTime() > 1000) {
-        // Check if WiFi credentials exist in NVS
         bool hasCredentials = storageHasWiFiCredentials();
-        
         DEBUG_PRINTF("[BOOT] WiFi credentials check: %s\n", hasCredentials ? "FOUND" : "NOT FOUND");
         
         if (hasCredentials) {
             String ssid = storageGetWiFiSSID();
+            String password = storageGetWiFiPassword();
             DEBUG_PRINTF("[BOOT] Saved network: %s\n", ssid.c_str());
             
-            // Update display before transitioning
-            displayClear(COLOR_BG_DARK);
-            displayDrawHeader("SYSTEM RCP");
-            displayPrintCentered("Znaleziono siec:", 90, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-            displayPrintCentered(ssid, 120, FONT_SIZE_NORMAL, COLOR_TEXT_HIGHLIGHT);
-            delay(800);
+            g_ctx.wifiSSID = ssid;
+            g_ctx.wifiPassword = password;
+
+            // Verify network is available before connecting
+            wifiManagerInit();
+            int found = wifiScanNetworks(false);
+            bool visible = false;
+            if (found > 0) {
+                for (int i = 0; i < found; i++) {
+                    if (WiFi.SSID(i) == ssid) {
+                        visible = true;
+                        break;
+                    }
+                }
+            }
             
-            g_ctx.changeState(STATE_WIFI_CONNECTING);
+            if (visible) {
+                displayClear(COLOR_BG_DARK);
+                displayDrawHeader("SYSTEM RCP");
+                displayPrintCentered("Znaleziono siec:", 90, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+                displayPrintCentered(ssid, 120, FONT_SIZE_NORMAL, COLOR_TEXT_HIGHLIGHT);
+                delay(800);
+                g_ctx.changeState(STATE_WIFI_CONNECTING);
+            } else {
+                DEBUG_PRINTLN("[BOOT] Saved network not visible, showing WiFi list...");
+                g_ctx.changeState(STATE_WIFI_LIST);
+            }
         } else {
             DEBUG_PRINTLN("[BOOT] No credentials, showing WiFi setup...");
-            
-            // Update display before transitioning
-            displayClear(COLOR_BG_DARK);
-            displayDrawHeader("SYSTEM RCP");
-            displayPrintCentered("Brak konfiguracji WiFi", 90, FONT_SIZE_NORMAL, COLOR_TEXT_WARNING);
-            displayPrintCentered("Konfiguracja sieci...", 120, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
-            delay(1000);
-            
             g_ctx.changeState(STATE_WIFI_LIST);
         }
     }
@@ -437,23 +657,18 @@ void handleStateWiFiConnecting() {
     if (g_ctx.needsRedraw) {
         DEBUG_PRINTLN("[WIFI] Connecting to network...");
         
-        // Use WiFi credentials from g_ctx (entered by user)
         String ssid = g_ctx.wifiSSID;
         String password = g_ctx.wifiPassword;
-        
         DEBUG_PRINTF("[WIFI] SSID: %s, Password length: %d\n", ssid.c_str(), password.length());
         
-        // Display connecting message
         displayClear(COLOR_BG_DARK);
         displayDrawHeader("LACZENIE WIFI");
         displayPrintCentered("Laczenie z siecia:", 90, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
         displayPrintCentered(ssid, 120, FONT_SIZE_NORMAL, COLOR_TEXT_HIGHLIGHT);
         displayPrintCentered("Prosze czekac...", 160, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
         
-        // Set WiFi mode and begin connection
         WiFi.mode(WIFI_STA);
         WiFi.begin(ssid.c_str(), password.c_str());
-        
         DEBUG_PRINTLN("[WIFI] Connection attempt started");
         
         g_ctx.needsRedraw = false;
@@ -463,6 +678,10 @@ void handleStateWiFiConnecting() {
     if (WiFi.status() == WL_CONNECTED) {
         DEBUG_PRINTLN("[WIFI] Connected successfully!");
         DEBUG_PRINTF("[WIFI] IP: %s\n", WiFi.localIP().toString().c_str());
+        
+        // Persist credentials so reconnect after reboot works
+        storageSaveWiFiCredentials(g_ctx.wifiSSID, g_ctx.wifiPassword);
+        
         g_ctx.changeState(STATE_CONNECTED);
         return;
     }
@@ -581,8 +800,8 @@ void handleStateWiFiError() {
         displayPrintCentered("Sprawdz haslo i sprobuj ponownie", 160, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
         
         // Buttons
-        displayDrawButton(30, 200, 120, 35, "SPROBUJ", COLOR_BUTTON_BG, COLOR_TEXT_WHITE, false);
-        displayDrawButton(170, 200, 120, 35, "POWROT", COLOR_ACCENT_RED, COLOR_TEXT_WHITE, false);
+        displayDrawButton(20, 230, 90, 35, "SPROBUJ", COLOR_BUTTON_BG, COLOR_TEXT_WHITE, false);
+        displayDrawButton(130, 230, 90, 35, "POWROT", COLOR_ACCENT_RED, COLOR_TEXT_WHITE, false);
         
         g_ctx.needsRedraw = false;
     }
@@ -594,19 +813,19 @@ void handleStateWiFiError() {
         touchGetPoint(&x, &y);
         
         // Retry button - go back to keyboard/list
-        if (x >= 30 && x <= 150 && y >= 200 && y <= 235) {
+        if (x >= 20 && x <= 110 && y >= 230 && y <= 265) {
             DEBUG_PRINTLN("[WIFI_ERROR] Retry pressed");
             g_ctx.changeState(STATE_WIFI_LIST);
         }
         // Return button
-        else if (x >= 170 && x <= 290 && y >= 200 && y <= 235) {
+        else if (x >= 130 && x <= 220 && y >= 230 && y <= 265) {
             DEBUG_PRINTLN("[WIFI_ERROR] Return pressed");
             g_ctx.changeState(STATE_WIFI_LIST);
         }
     }
     
-    // Auto-return to WiFi list after 15 seconds
-    if (g_ctx.isStateTimeout(15000)) {
+    // Auto-return to WiFi list after 5 seconds
+    if (g_ctx.isStateTimeout(5000)) {
         DEBUG_PRINTLN("[WIFI_ERROR] Timeout, returning to list");
         g_ctx.changeState(STATE_WIFI_LIST);
     }
@@ -656,84 +875,112 @@ void handleStateIdle() {
         
         displayClear(COLOR_BG_DARK);
         displayDrawHeader("RCP PROMIR-BUD");
+
+        // WiFi signal icon near header title
+        int bars = getSignalBars(wifiGetRSSI());
+        uint16_t barColor = g_ctx.isConnected ? COLOR_ACCENT_GREEN : COLOR_TEXT_GRAY;
+        displayDrawWiFiIcon(SCREEN_WIDTH - 30, 8, bars, barColor);
         
-        // WiFi status bar at top
-        String statusText = "WiFi: ";
-        if (g_ctx.isConnected) {
-            statusText += "\x1A ";  // Connected symbol
-            statusText += WiFi.SSID();
-        } else {
-            statusText += "Brak";  
+        // WiFi status line (single row with SSID + IP)
+        String ssid = g_ctx.isConnected ? wifiGetSSID() : "Brak";
+        String ip = g_ctx.isConnected ? wifiGetIP() : "0.0.0.0";
+        String statusLine = "WiFi: " + ssid + "  IP: " + ip;
+        const int statusX = 10;
+        const int statusY = 40;
+        int maxWidth = SCREEN_WIDTH - 2 * statusX;
+        while (TEXT_WIDTH(statusLine, FONT_SIZE_SMALL) > maxWidth && ssid.length() > 3) {
+            ssid.remove(ssid.length() - 1);
+            statusLine = "WiFi: " + ssid + "...  IP: " + ip;
         }
-        displaySetCursor(10, 25);
+        displaySetTextWrap(false);
+        displaySetCursor(statusX, statusY);
         displaySetTextSize(FONT_SIZE_SMALL);
         displaySetTextColor(g_ctx.isConnected ? COLOR_ACCENT_GREEN : COLOR_ACCENT_RED);
-        displayPrint(statusText.c_str());
+        displayPrint(statusLine.c_str());
+        displaySetTextWrap(true);
         
-        // IP address
-        if (g_ctx.isConnected) {
-            displaySetCursor(200, 25);
-            displaySetTextSize(FONT_SIZE_SMALL);
-            displaySetTextColor(COLOR_TEXT_GRAY);
-            displayPrint(wifiGetIP().c_str());
-        }
-        
-        // Separator line
-        displayDrawLine(10, 38, 310, 38, COLOR_BORDER);
+        // Separator line under status row
+        displayDrawLine(10, statusY + 10, SCREEN_WIDTH - 10, statusY + 10, COLOR_BORDER);
         
         // RFID Card section (top half)
-        displayFillRoundRect(60, 50, 200, 70, 8, COLOR_BG_LIGHT);
-        displayDrawRoundRect(60, 50, 200, 70, 8, COLOR_ACCENT_BLUE);
+        int cardW = SCREEN_WIDTH - 60; // centered card block
+        int cardX = (SCREEN_WIDTH - cardW) / 2;
+        const int cardH = 100;
+        displayFillRoundRect(cardX, 50, cardW, cardH, 8, COLOR_BG_LIGHT);
+        displayDrawRoundRect(cardX, 50, cardW, cardH, 8, COLOR_ACCENT_BLUE);
         
-        // RFID icon (simple card representation)
-        displayDrawRoundRect(90, 70, 50, 30, 3, COLOR_ACCENT_BLUE);
-        displayFillCircle(115, 85, 8, COLOR_ACCENT_YELLOW);
-        
-        // RFID text
-        displaySetCursor(150, 75);
-        displaySetTextSize(FONT_SIZE_NORMAL);
+        // RFID text (centered, no extra frame)
+        displaySetTextSize(FONT_SIZE_LARGE);
         displaySetTextColor(COLOR_TEXT_WHITE);
-        displayPrint("Przyloz");
-        displaySetCursor(150, 92);
-        displayPrint("karte");
+        displayPrintCentered("Przyloz", 72, FONT_SIZE_LARGE, COLOR_TEXT_WHITE);
+        displayPrintCentered("karte", 96, FONT_SIZE_LARGE, COLOR_TEXT_WHITE);
         
         // "lub" separator
-        displayPrintCentered("- lub -", 130, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
+        displayPrintCentered("- lub -", 165, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
         
         // PIN CODE button (bottom half)
-        displayFillRoundRect(60, 150, 200, 45, 8, COLOR_BUTTON_BG);
-        displayDrawRoundRect(60, 150, 200, 45, 8, COLOR_ACCENT_GREEN);
+        int pinBtnW = SCREEN_WIDTH - 60;
+        int pinBtnX = (SCREEN_WIDTH - pinBtnW) / 2;
+        displayFillRoundRect(pinBtnX, 185, pinBtnW, 55, 8, COLOR_BUTTON_BG);
+        displayDrawRoundRect(pinBtnX, 185, pinBtnW, 55, 8, COLOR_ACCENT_GREEN);
         
         // PIN icon (keypad symbol)
-        displayDrawRoundRect(75, 160, 8, 8, 2, COLOR_TEXT_WHITE);
-        displayDrawRoundRect(87, 160, 8, 8, 2, COLOR_TEXT_WHITE);
-        displayDrawRoundRect(99, 160, 8, 8, 2, COLOR_TEXT_WHITE);
-        displayDrawRoundRect(75, 172, 8, 8, 2, COLOR_TEXT_WHITE);
-        displayDrawRoundRect(87, 172, 8, 8, 2, COLOR_TEXT_WHITE);
-        displayDrawRoundRect(99, 172, 8, 8, 2, COLOR_TEXT_WHITE);
+        displayDrawRoundRect(pinBtnX + 12, 195, 8, 8, 2, COLOR_TEXT_WHITE);
+        displayDrawRoundRect(pinBtnX + 24, 195, 8, 8, 2, COLOR_TEXT_WHITE);
+        displayDrawRoundRect(pinBtnX + 36, 195, 8, 8, 2, COLOR_TEXT_WHITE);
+        displayDrawRoundRect(pinBtnX + 12, 207, 8, 8, 2, COLOR_TEXT_WHITE);
+        displayDrawRoundRect(pinBtnX + 24, 207, 8, 8, 2, COLOR_TEXT_WHITE);
+        displayDrawRoundRect(pinBtnX + 36, 207, 8, 8, 2, COLOR_TEXT_WHITE);
         
-        // PIN button text
-        displaySetCursor(120, 167);
+        // PIN button text - two lines
+        displaySetCursor(pinBtnX + 70, 192);
         displaySetTextSize(FONT_SIZE_NORMAL);
         displaySetTextColor(COLOR_TEXT_WHITE);
-        displayPrint("Wprowadz KOD");
+        displayPrint("Wprowadz");
+        displaySetCursor(pinBtnX + 85, 210);
+        displayPrint("KOD");
         
-        // Footer hint
-        displayPrintCentered("Dotknij aby wprowadzic 11-cyfrowy kod PIN", 210, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        // Footer hint (wrapped)
+        displayPrintCentered("Dotknij aby wprowadzic", 245, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        displayPrintCentered("11-cyfrowy kod PIN", 260, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
         
         g_ctx.needsRedraw = false;
+
+        // Reset WiFi keepalive timer
+        g_ctx.lastRFIDPoll = millis();
     }
     
+    // Keepalive: check WiFi connectivity every 30s
+    static unsigned long lastWifiCheck = 0;
+    if (millis() - lastWifiCheck > 30000) {
+        lastWifiCheck = millis();
+        if (!wifiIsConnected()) {
+            g_ctx.isConnected = false;
+            g_ctx.changeState(STATE_WIFI_ERROR);
+            return;
+        }
+    }
+
     // Poll RFID reader
     if (rfidPoll()) {
         g_ctx.authData.method = AUTH_RFID;
         g_ctx.authData.uid = rfidGetUID();
         g_ctx.authData.timestamp = millis();
         DEBUG_PRINTF("[IDLE] RFID detected: %s\n", g_ctx.authData.uid.c_str());
+
+        // Short beep on card read
+        buzzerBeepPattern(1, 500, 0);
+
+        // Verify network before sending
+        if (!wifiIsConnected()) {
+            g_ctx.isConnected = false;
+            g_ctx.changeState(STATE_WIFI_ERROR);
+            return;
+        }
         
         // Display RFID code on screen - full width
-        displayFillRoundRect(5, 45, 310, 80, 8, COLOR_ACCENT_GREEN);
-        displayDrawRoundRect(5, 45, 310, 80, 8, COLOR_TEXT_WHITE);
+        displayFillRoundRect(5, 45, SCREEN_WIDTH - 10, 80, 8, COLOR_ACCENT_GREEN);
+        displayDrawRoundRect(5, 45, SCREEN_WIDTH - 10, 80, 8, COLOR_TEXT_WHITE);
         
         displaySetCursor(15, 55);
         displaySetTextSize(FONT_SIZE_NORMAL);
@@ -765,12 +1012,19 @@ void handleStateIdle() {
         int16_t x, y;
         touchGetPoint(&x, &y);
         
-        // PIN button area (60, 150, 200, 45)
-        if (x >= 60 && x <= 260 && y >= 150 && y <= 195) {
+        int pinBtnW = SCREEN_WIDTH - 60;
+        int pinBtnX = (SCREEN_WIDTH - pinBtnW) / 2;
+        if (x >= pinBtnX && x <= pinBtnX + pinBtnW && y >= 165 && y <= 220) {
             DEBUG_PRINTLN("[IDLE] PIN CODE button pressed");
             g_ctx.authData.reset();
             g_ctx.authData.method = AUTH_PIN;
-            g_ctx.changeState(STATE_PIN_ENTRY);
+            // Check WiFi before entering PIN flow
+            if (!wifiIsConnected()) {
+                g_ctx.isConnected = false;
+                g_ctx.changeState(STATE_WIFI_ERROR);
+            } else {
+                g_ctx.changeState(STATE_PIN_ENTRY);
+            }
         }
     }
     
@@ -781,6 +1035,13 @@ void handleStateIdle() {
 }
 
 void handleStatePinEntry() {
+    // Ensure WiFi is available before allowing PIN entry
+    if (!wifiIsConnected()) {
+        g_ctx.isConnected = false;
+        g_ctx.changeState(STATE_WIFI_ERROR);
+        return;
+    }
+
     if (g_ctx.needsRedraw) {
         DEBUG_PRINTLN("[PIN] Showing PIN entry...");
         
@@ -792,9 +1053,27 @@ void handleStatePinEntry() {
         // Draw PIN entry screen
         screenPinDraw();
         
+        // Show lock info if blocked
+        if (millis() < g_ctx.pinLockUntil) {
+            unsigned long remaining = (g_ctx.pinLockUntil - millis() + 999) / 1000;
+            displayPrintCentered(String("Blokada ") + remaining + "s", SCREEN_HEIGHT - 30, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+        }
+        
         g_ctx.needsRedraw = false;
     }
     
+    // If locked, show countdown and ignore touches
+    if (millis() < g_ctx.pinLockUntil) {
+        static unsigned long lastUpdate = 0;
+        if (millis() - lastUpdate > 500) {
+            unsigned long remaining = (g_ctx.pinLockUntil - millis() + 999) / 1000;
+            displayFillRect(0, SCREEN_HEIGHT - 40, SCREEN_WIDTH, 20, COLOR_BG_DARK);
+            displayPrintCentered(String("Blokada ") + remaining + "s", SCREEN_HEIGHT - 30, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+            lastUpdate = millis();
+        }
+        return;
+    }
+
     // Check for timeout (5 seconds of inactivity)
     if (millis() - g_ctx.lastTouchTime > 5000) {
         DEBUG_PRINTLN("[PIN] Timeout - returning to IDLE");
@@ -811,110 +1090,102 @@ void handleStatePinEntry() {
 }
 
 void handleStateProcessing() {
-    static int processingStep = 0;
-    static bool photoTaken = false;
-    static bool ftpUploaded = false;
-    
+    static bool taskStarted = false;
+    static unsigned long lastDotTime = 0;
+    static int dotCount = 0;
     if (g_ctx.needsRedraw) {
-        DEBUG_PRINTLN("[PROCESSING] Starting verification...");
-        
         displayClear(COLOR_BG_DARK);
-        displayDrawHeader("WERYFIKACJA");
-        displayPrintCentered("Prosze czekac...", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-        
-        processingStep = 0;
-        photoTaken = false;
-        ftpUploaded = false;
         g_ctx.apiResponse.reset();
         g_ctx.isProcessing = true;
+        g_processingDone = false;
+        g_processingSuccess = false;
+        taskStarted = false;
+        dotCount = 0;
+        lastDotTime = millis();
+
+        // If WiFi dropped before processing, show error
+        if (!wifiIsConnected()) {
+            g_ctx.isConnected = false;
+            g_ctx.changeState(STATE_WIFI_ERROR);
+            return;
+        }
+        
+        if (g_ctx.authData.method == AUTH_PIN) {
+            displayPrintCentered("Sprawdzanie kodu", 80, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+            displayPrintCentered("/ - \\", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
+        } else {
+            displayDrawHeader("WERYFIKACJA");
+            displayPrintCentered("Rejestracja", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+            displayPrintCentered(" ", 140, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN); // placeholder
+        }
         g_ctx.needsRedraw = false;
     }
-    
-    if (g_ctx.isProcessing) {
-        // Step 0: Take photo
-        if (processingStep == 0) {
-            displayFillRect(10, 130, 300, 20, COLOR_BG_DARK);
-            displayPrintCentered("Robie zdjecie...", 130, FONT_SIZE_SMALL, COLOR_TEXT_HIGHLIGHT);
-            DEBUG_PRINTLN("[PROCESSING] Taking photo...");
-            
-            if (cameraIsInitialized() && cameraTakePhoto()) {
-                DEBUG_PRINTLN("[PROCESSING] Photo captured");
-                photoTaken = true;
-                processingStep = 1;
-            } else {
-                DEBUG_PRINTLN("[PROCESSING] Camera failed, continue without photo");
-                photoTaken = false;
-                processingStep = 2; // Skip FTP
-            }
-            delay(200);
-        }
-        
-        // Step 1: Upload to FTP (only if photo was taken)
-        else if (processingStep == 1) {
-            displayFillRect(10, 130, 300, 20, COLOR_BG_DARK);
-            displayPrintCentered("Wysylanie zdjecia...", 130, FONT_SIZE_SMALL, COLOR_TEXT_HIGHLIGHT);
-            DEBUG_PRINTLN("[PROCESSING] Uploading photo to FTP...");
-            
-            String uidLabel = (g_ctx.authData.method == AUTH_RFID && g_ctx.authData.uid.length() > 0)
-                                ? g_ctx.authData.uid : String("PIN");
-            uidLabel.replace(" ", "");
-            
-            String filename = "rcp_" + String(millis()) + "_" + uidLabel + ".jpg";
-            uint8_t* buffer = cameraGetBuffer();
-            size_t size = cameraGetBufferSize();
-            
-            if (buffer && size > 0) {
-                bool ftpSuccess = ftpUploadPhoto(buffer, size, filename.c_str());
-                if (ftpSuccess) {
-                    DEBUG_PRINTLN("[PROCESSING] FTP upload successful");
-                    g_ctx.authData.filename = filename;
-                    ftpUploaded = true;
-                } else {
-                    DEBUG_PRINTF("[PROCESSING] FTP upload failed: %s\n", ftpGetLastError().c_str());
-                }
-            } else {
-                DEBUG_PRINTLN("[PROCESSING] No photo buffer available");
-            }
-            
-            cameraFreeBuffer();
-            processingStep = 2;
-            delay(200);
-        }
-        
-        // Step 2: Call API and show result
-        else if (processingStep == 2) {
-            displayFillRect(10, 130, 300, 20, COLOR_BG_DARK);
-            displayPrintCentered("Weryfikacja...", 130, FONT_SIZE_SMALL, COLOR_TEXT_HIGHLIGHT);
-            DEBUG_PRINTLN("[PROCESSING] Calling API...");
-            
-            AuthData authToSend = g_ctx.authData;
-            if (!ftpUploaded) {
-                authToSend.filename = ""; // avoid pointing to missing file
-            }
-            
-            bool apiOk = apiSendAuth(authToSend, g_ctx.apiResponse);
-            if (!apiOk) {
-                g_ctx.apiResponse.success = false;
-                g_ctx.apiResponse.message = apiGetLastError();
-            }
-            
+
+    // Start async API task once
+    if (!taskStarted) {
+        AuthData* authCopy = new AuthData(g_ctx.authData);
+        if (xTaskCreate(apiRequestTask, "apiTask", 4096, authCopy, 1, nullptr) == pdPASS) {
+            taskStarted = true;
+        } else {
+            delete authCopy;
+            g_ctx.apiResponse.message = "Task create failed";
             g_ctx.isProcessing = false;
-            if (g_ctx.apiResponse.success) {
-                g_ctx.changeState(STATE_RESULT_SUCCESS);
-            } else {
-                g_ctx.changeState(STATE_RESULT_ERROR);
-            }
+            g_ctx.changeState(STATE_RESULT_ERROR);
+            return;
         }
     }
+
+    // Animate dots while waiting (RFID flow)
+    if (!g_processingDone) {
+        if (g_ctx.authData.method != AUTH_PIN && millis() - lastDotTime >= 200) {
+            lastDotTime = millis();
+            dotCount = (dotCount % 3) + 1;
+            String dots = "";
+            for (int i = 0; i < dotCount; i++) dots += ".";
+            displayFillRect(0, 130, SCREEN_WIDTH, 20, COLOR_BG_DARK);
+            displayPrintCentered(dots, 140, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
+        }
+        return;
+    }
+
+    // Task finished - use response
+    g_ctx.apiResponse = g_processingResponse;
+    g_ctx.isProcessing = false;
+
+    bool success = g_processingSuccess;
+    g_ctx.changeState(success ? STATE_RESULT_SUCCESS : STATE_RESULT_ERROR);
 }
 
 void handleStateResultSuccess() {
     if (g_ctx.needsRedraw) {
-        DEBUG_PRINTLN("[RESULT] Displaying success...");
-        DEBUG_PRINTF("[RESULT] Welcome: %s\n", g_ctx.apiResponse.name.c_str());
-        
-        // TODO: Display "Witaj [Name]" with green background
-        
+        DEBUG_PRINTLN("[RESULT] Displaying minimal welcome...");
+
+        displayClear(COLOR_BG_DARK);
+        String typeUpper = g_ctx.apiResponse.type;
+        typeUpper.toUpperCase();
+        bool isExit = (typeUpper == "WYJSCIE");
+           uint16_t headerColor = isExit ? COLOR_ACCENT_ORANGE : COLOR_ACCENT_GREEN;
+           if (isExit) {
+               displayPrintCentered("DO", SCREEN_HEIGHT / 2 - 40, FONT_SIZE_LARGE, headerColor);
+               displayPrintCentered("WIDZENIA", SCREEN_HEIGHT / 2 - 10, FONT_SIZE_LARGE, headerColor);
+           } else {
+               displayPrintCentered("WITAJ", SCREEN_HEIGHT / 2 - 30, FONT_SIZE_XLARGE, headerColor);
+           }
+
+        String name = sanitizePolish(g_ctx.apiResponse.name);
+        name = clipTextToWidth(name, FONT_SIZE_NORMAL, SCREEN_WIDTH - 20);
+        int nameY = isExit ? (SCREEN_HEIGHT / 2 + 20) : (SCREEN_HEIGHT / 2 + 5);
+        displayPrintCentered(name, nameY, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+
+        // Success beep
+        buzzerBeepPattern(1, 500, 0);
+
+        // Reset PIN lock/attempts on success when method is PIN
+        if (g_ctx.authData.method == AUTH_PIN) {
+            g_ctx.pinFailCount = 0;
+            g_ctx.pinLockUntil = 0;
+        }
+
         g_ctx.needsRedraw = false;
     }
     
@@ -931,9 +1202,27 @@ void handleStateResultError() {
     if (g_ctx.needsRedraw) {
         DEBUG_PRINTLN("[RESULT] Displaying error...");
         DEBUG_PRINTF("[RESULT] Error: %s\n", g_ctx.apiResponse.message.c_str());
-        
-        // TODO: Display error message with red background
-        
+
+        displayClear(COLOR_BG_DARK);
+
+        // Error beep pattern
+        buzzerBeepPattern(6, 200, 100);
+
+        if (g_ctx.authData.method == AUTH_PIN) {
+            displayPrintCentered("ZLY", SCREEN_HEIGHT / 2 - 20, FONT_SIZE_XLARGE, COLOR_ACCENT_RED);
+            displayPrintCentered("KOD", SCREEN_HEIGHT / 2 + 10, FONT_SIZE_XLARGE, COLOR_ACCENT_RED);
+            g_ctx.pinFailCount++;
+            if (g_ctx.pinFailCount >= 3) {
+                g_ctx.pinLockUntil = millis() + 15000; // 15s lockout
+                g_ctx.pinFailCount = 0;
+                displayPrintCentered("Blokada 15s", SCREEN_HEIGHT - 40, FONT_SIZE_NORMAL, COLOR_TEXT_DIM);
+            }
+        } else {
+            displayDrawHeader("BLAD");
+            displayPrintCentered(g_ctx.apiResponse.message.length() ? g_ctx.apiResponse.message : "Brak kolejki", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+            displayPrintCentered("Sprobuj ponownie", 155, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        }
+
         g_ctx.needsRedraw = false;
     }
     

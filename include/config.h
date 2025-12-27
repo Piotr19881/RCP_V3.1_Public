@@ -25,7 +25,7 @@
 #define TFT_CS       42
 #define TFT_DC       43
 #define TFT_RST      44
-#define TFT_ROTATION 3          // 0=portrait, 1=landscape, 2=portrait flipped, 3=landscape flipped
+#define TFT_ROTATION 0          // 0=portrait, 1=landscape, 2=portrait flipped, 3=landscape flipped
 #define TFT_SPI_FREQ 40000000   // 40 MHz
 
 // Touch Screen (XPT2046)
@@ -35,6 +35,10 @@
 // RFID Reader (RC522)
 #define RF_SDA       1
 #define RF_RST       -1  // Tied to 3.3V
+
+// Buzzer (active buzzer recommended)
+// Safe GPIO on ESP32-S3-DevKitC-1 not used elsewhere
+#define BUZZER_PIN   2
 
 // Camera (OV2640 - ESP32S3_EYE Pinout)
 // Based on standard ESP32-S3-EYE configuration
@@ -91,14 +95,14 @@
 #define API_URL                  "http://www.promirbud.eu/faktury/api.php"
 #endif
 #ifndef API_TIMEOUT_MS
-#define API_TIMEOUT_MS           10000
+#define API_TIMEOUT_MS           5000
 #endif
 
 // Timeouts (milliseconds)
 #define TIMEOUT_CONNECTION_DISPLAY   10000  // Show "Connected" for 10s
 #define TIMEOUT_PIN_ENTRY           15000  // PIN entry timeout
 #define TIMEOUT_KEYBOARD            30000  // Keyboard timeout
-#define TIMEOUT_RESULT_DISPLAY       5000  // Show result for 5s
+#define TIMEOUT_RESULT_DISPLAY       2000  // Show result briefly (faster powrot do idle)
 #define TIMEOUT_IDLE_DIM            30000  // Dim screen after 30s
 #define TIMEOUT_FACTORY_RESET        5000  // Hold touch for 5s to reset
 

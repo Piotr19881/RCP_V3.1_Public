@@ -9,14 +9,14 @@
 // CONSTANTS
 // ===============================================
 
-#define MAX_VISIBLE_NETWORKS  3
-#define NETWORK_ITEM_HEIGHT   45
-#define NETWORK_LIST_START_Y  40
-#define NETWORK_LIST_MAX_Y    175
-#define TOOLBAR_Y             180
+#define MAX_VISIBLE_NETWORKS  4
+#define NETWORK_ITEM_HEIGHT   48
+#define NETWORK_LIST_START_Y  50
+#define NETWORK_LIST_MAX_Y    (SCREEN_HEIGHT - 80)
+#define TOOLBAR_Y             (SCREEN_HEIGHT - 65)
 #define TOOLBAR_HEIGHT        60
-#define TOOLBAR_BUTTON_SIZE   50
-#define TOOLBAR_ICON_SIZE     24
+#define TOOLBAR_BUTTON_SIZE   44
+#define TOOLBAR_ICON_SIZE     22
 // BUTTON_HEIGHT is defined in ui_theme.h
 
 // ===============================================
@@ -28,6 +28,16 @@ static int networkCount = 0;
 static int selectedIndex = -1;
 static int scrollOffset = 0;
 static bool isScanning = false;
+
+// Utility: trim SSID to fit available width without wrapping
+static String truncateToWidth(const String& text, uint16_t maxWidth, uint8_t size) {
+    if (TEXT_WIDTH(text, size) <= maxWidth) return text;
+    String clipped = text;
+    while (clipped.length() > 0 && TEXT_WIDTH(clipped + "...", size) > maxWidth) {
+        clipped.remove(clipped.length() - 1);
+    }
+    return clipped + "...";
+}
 
 // ===============================================
 // INITIALIZATION
@@ -64,8 +74,9 @@ void drawNetworkItem(int index, int16_t y, bool selected) {
     
     // Background
     uint16_t bgColor = selected ? COLOR_SELECTED : COLOR_BG_LIGHT;
-    displayFillRect(5, y, 280, NETWORK_ITEM_HEIGHT - 2, bgColor);
-    displayDrawRect(5, y, 280, NETWORK_ITEM_HEIGHT - 2, COLOR_BORDER);
+    int itemWidth = SCREEN_WIDTH - 10;
+    displayFillRect(5, y, itemWidth, NETWORK_ITEM_HEIGHT - 2, bgColor);
+    displayDrawRect(5, y, itemWidth, NETWORK_ITEM_HEIGHT - 2, COLOR_BORDER);
     
     // Signal strength bars
     int bars = net.getSignalBars();
@@ -80,14 +91,13 @@ void drawNetworkItem(int index, int16_t y, bool selected) {
     
     // SSID
     displaySetCursor(45, y + 8);
-    displaySetTextSize(FONT_SIZE_NORMAL);
+    displaySetTextSize(FONT_SIZE_SMALL);
     displaySetTextColor(COLOR_TEXT_WHITE);
+    displaySetTextWrap(false);
     
-    String ssid = net.ssid;
-    if (ssid.length() > 20) {
-        ssid = ssid.substring(0, 20) + "...";
-    }
+    String ssid = truncateToWidth(net.ssid, SCREEN_WIDTH - 70, FONT_SIZE_SMALL);
     displayPrint(ssid.c_str());
+    displaySetTextWrap(true);
     
     // RSSI value
     displaySetCursor(45, y + 26);
@@ -97,20 +107,20 @@ void drawNetworkItem(int index, int16_t y, bool selected) {
     
     // Lock icon if secured
     if (net.isSecured) {
-        displayDrawLockIcon(260, y + 15, COLOR_ACCENT_YELLOW);
+        displayDrawLockIcon(SCREEN_WIDTH - 25, y + 15, COLOR_ACCENT_YELLOW);
     }
 }
 
 void drawToolbar() {
     // Toolbar background
-    displayFillRect(0, TOOLBAR_Y, 320, TOOLBAR_HEIGHT, COLOR_BG_LIGHT);
-    displayDrawLine(0, TOOLBAR_Y, 320, TOOLBAR_Y, COLOR_BORDER);
+    displayFillRect(0, TOOLBAR_Y, SCREEN_WIDTH, TOOLBAR_HEIGHT, COLOR_BG_LIGHT);
+    displayDrawLine(0, TOOLBAR_Y, SCREEN_WIDTH, TOOLBAR_Y, COLOR_BORDER);
     
-    int btnX1 = 10;
-    int btnX2 = 80;
-    int btnX3 = 180;
-    int btnX4 = 250;
-    int btnY = TOOLBAR_Y + 5;
+    int btnX1 = 8;
+    int btnX2 = 68;
+    int btnX3 = 128;
+    int btnX4 = 188;
+    int btnY = TOOLBAR_Y + 8;
     
     // Refresh button (circular arrow icon)
     bool refreshEnabled = !isScanning;
@@ -118,10 +128,10 @@ void drawToolbar() {
     displayFillRoundRect(btnX1, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, refreshColor);
     displayDrawRoundRect(btnX1, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
     // Draw circular arrow
-    int cx = btnX1 + 25;
-    int cy = btnY + 25;
-    displayDrawCircle(cx, cy, 12, COLOR_TEXT_WHITE);
-    displayFillTriangle(cx + 12, cy - 2, cx + 12, cy + 2, cx + 16, cy, COLOR_TEXT_WHITE);
+    int cx = btnX1 + TOOLBAR_BUTTON_SIZE / 2;
+    int cy = btnY + TOOLBAR_BUTTON_SIZE / 2;
+    displayDrawCircle(cx, cy, 10, COLOR_TEXT_WHITE);
+    displayFillTriangle(cx + 10, cy - 2, cx + 10, cy + 2, cx + 14, cy, COLOR_TEXT_WHITE);
     
     // Connect button (lightning/plug icon)
     bool connectEnabled = (selectedIndex >= 0);
@@ -129,8 +139,8 @@ void drawToolbar() {
     displayFillRoundRect(btnX2, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, connectColor);
     displayDrawRoundRect(btnX2, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
     // Draw lightning bolt
-    int lx = btnX2 + 25;
-    int ly = btnY + 15;
+    int lx = btnX2 + TOOLBAR_BUTTON_SIZE / 2;
+    int ly = btnY + 12;
     displayFillTriangle(lx, ly, lx - 5, ly + 10, lx + 2, ly + 10, COLOR_TEXT_WHITE);
     displayFillTriangle(lx, ly + 20, lx + 5, ly + 10, lx - 2, ly + 10, COLOR_TEXT_WHITE);
     
@@ -140,8 +150,8 @@ void drawToolbar() {
     displayFillRoundRect(btnX3, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, upColor);
     displayDrawRoundRect(btnX3, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
     // Draw up triangle
-    int ux = btnX3 + 25;
-    int uy = btnY + 30;
+    int ux = btnX3 + TOOLBAR_BUTTON_SIZE / 2;
+    int uy = btnY + TOOLBAR_BUTTON_SIZE - 12;
     displayFillTriangle(ux, uy - 10, ux - 8, uy + 5, ux + 8, uy + 5, COLOR_TEXT_WHITE);
     
     // Down arrow button
@@ -151,8 +161,8 @@ void drawToolbar() {
     displayFillRoundRect(btnX4, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, downColor);
     displayDrawRoundRect(btnX4, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
     // Draw down triangle
-    int dx = btnX4 + 25;
-    int dy = btnY + 20;
+    int dx = btnX4 + TOOLBAR_BUTTON_SIZE / 2;
+    int dy = btnY + 12;
     displayFillTriangle(dx, dy + 10, dx - 8, dy - 5, dx + 8, dy - 5, COLOR_TEXT_WHITE);
 }
 
@@ -199,10 +209,14 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
     
     // Check toolbar buttons first (to prevent conflict with network list)
     if (y >= TOOLBAR_Y) {
-        int btnY = TOOLBAR_Y + 5;
+        int btnY = TOOLBAR_Y + 8;
+        int btnX1 = 8;
+        int btnX2 = 68;
+        int btnX3 = 128;
+        int btnX4 = 188;
         
-        // Refresh button (10-60)
-        if (x >= 10 && x <= 60 && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        // Refresh button
+        if (x >= btnX1 && x <= btnX1 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
             if (!isScanning) {
                 DEBUG_PRINTLN("[WIFI_LIST] Refresh pressed");
                 screenWiFiListInit();
@@ -211,8 +225,8 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
             return false;
         }
         
-        // Connect button (80-130)
-        if (x >= 80 && x <= 130 && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        // Connect button
+        if (x >= btnX2 && x <= btnX2 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
             if (selectedIndex >= 0) {
                 DEBUG_PRINTLN("[WIFI_LIST] Connect pressed");
                 return true;  // Signal state change
@@ -220,8 +234,8 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
             return false;
         }
         
-        // Up arrow (180-230)
-        if (x >= 180 && x <= 230 && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        // Up arrow
+        if (x >= btnX3 && x <= btnX3 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
             if (scrollOffset > 0) {
                 scrollOffset--;
                 screenWiFiListDraw();
@@ -229,8 +243,8 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
             return false;
         }
         
-        // Down arrow (250-300)
-        if (x >= 250 && x <= 300 && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        // Down arrow
+        if (x >= btnX4 && x <= btnX4 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
             int maxScroll = networkCount - MAX_VISIBLE_NETWORKS;
             if (scrollOffset < maxScroll && maxScroll > 0) {
                 scrollOffset++;
@@ -242,7 +256,7 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
     
     // Check network list items (only if touch is in list area)
     if (y >= NETWORK_LIST_START_Y && y < NETWORK_LIST_MAX_Y) {
-        if (x >= 5 && x <= 285) {
+        if (x >= 5 && x <= SCREEN_WIDTH - 5) {
             int itemIndex = (y - NETWORK_LIST_START_Y) / NETWORK_ITEM_HEIGHT;
             int netIndex = scrollOffset + itemIndex;
             

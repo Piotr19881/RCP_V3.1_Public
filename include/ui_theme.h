@@ -73,8 +73,8 @@
 // ===============================================
 
 // Screen
-#define SCREEN_WIDTH            320
-#define SCREEN_HEIGHT           240
+#define SCREEN_WIDTH            240
+#define SCREEN_HEIGHT           320
 
 // Header
 #define HEADER_HEIGHT           30
@@ -109,13 +109,13 @@
 // ===============================================
 
 // Keyboard dimensions
-#define KEY_WIDTH               28
-#define KEY_HEIGHT              32
+#define KEY_WIDTH               22
+#define KEY_HEIGHT              30
 #define KEY_SPACING             2
 #define KEY_RADIUS              3
 
 // Special key widths
-#define KEY_SPACE_WIDTH         140
+#define KEY_SPACE_WIDTH         110
 #define KEY_SHIFT_WIDTH         35
 #define KEY_MODE_WIDTH          45
 #define KEY_DELETE_WIDTH        50

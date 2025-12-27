@@ -55,8 +55,8 @@ bool touchInit() {
         return false;
     }
     
-    // Set rotation to match display (3 = landscape flipped)
-    ts.setRotation(3);
+    // Set rotation to match display (0 = portrait)
+    ts.setRotation(0);
     
     DEBUG_PRINTLN("[TOUCH] Touch screen initialized successfully");
     return true;
