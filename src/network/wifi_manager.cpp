@@ -19,34 +19,50 @@ void wifiManagerInit() {
 // ===============================================
 
 int wifiScanNetworks(bool async) {
-    DEBUG_PRINTLN("[WIFI_MGR] Starting network scan...");
-    
-    int n;
     if (async) {
-        n = WiFi.scanNetworks(true, false, false, 300);  // Async mode
+        DEBUG_PRINTLN("[WIFI_MGR] Starting async network scan...");
+        // Start async scan - returns immediately
+        int result = WiFi.scanNetworks(true, false, false, 300);
+        if (result == WIFI_SCAN_RUNNING) {
+            DEBUG_PRINTLN("[WIFI_MGR] Async scan started");
+            return -1;  // Scan in progress
+        } else if (result == WIFI_SCAN_FAILED) {
+            DEBUG_PRINTLN("[WIFI_MGR] Async scan failed to start!");
+            return 0;
+        }
+        return result;  // Scan completed immediately (rare)
     } else {
-        n = WiFi.scanNetworks(false, false, false, 300); // Blocking mode
+        DEBUG_PRINTLN("[WIFI_MGR] Starting blocking network scan...");
+        int n = WiFi.scanNetworks(false, false, false, 300);
+        
+        if (n == WIFI_SCAN_FAILED) {
+            DEBUG_PRINTLN("[WIFI_MGR] Scan failed!");
+            return 0;
+        }
+        
+        DEBUG_PRINTF("[WIFI_MGR] Found %d networks\n", n);
+        return n;
     }
-    
+}
+
+int wifiScanComplete() {
+    int n = WiFi.scanComplete();
     if (n == WIFI_SCAN_RUNNING) {
-        DEBUG_PRINTLN("[WIFI_MGR] Scan in progress...");
-        return -1;
-    }
-    
-    if (n == WIFI_SCAN_FAILED) {
+        return -1;  // Still scanning
+    } else if (n == WIFI_SCAN_FAILED) {
         DEBUG_PRINTLN("[WIFI_MGR] Scan failed!");
         return 0;
     }
-    
-    DEBUG_PRINTF("[WIFI_MGR] Found %d networks\n", n);
-    return n;
+    return n;  // Number of networks found
+}
+
+void wifiScanDelete() {
+    WiFi.scanDelete();
+    DEBUG_PRINTLN("[WIFI_MGR] Scan results deleted");
 }
 
 int wifiGetNetworkCount() {
-    int n = WiFi.scanComplete();
-    if (n == WIFI_SCAN_RUNNING) return -1;
-    if (n == WIFI_SCAN_FAILED) return 0;
-    return n;
+    return wifiScanComplete();
 }
 
 WiFiNetwork wifiGetNetwork(int index) {

@@ -7,8 +7,11 @@
 // WIFI LIST SCREEN
 // ===============================================
 
-// Initialize WiFi list screen
+// Initialize WiFi list screen (starts async scan)
 void screenWiFiListInit();
+
+// Update scan status (call in loop while scanning)
+void screenWiFiListUpdate();
 
 // Draw the WiFi list screen
 void screenWiFiListDraw();

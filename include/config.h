@@ -115,6 +115,10 @@
 #define TIMEOUT_FACTORY_RESET        5000  // Hold touch for 5s to reset
 #define TIMEOUT_PROCESSING           8000  // Max time for API call (reduced from 15s for faster response)
 
+// RFID Settings
+#define RFID_DEBOUNCE_MS            1500   // Prevent same card within 1.5 seconds
+#define RFID_CACHE_SIZE             8      // Remember last 8 UIDs to prevent duplicates
+
 // Touch Calibration (adjust for your display)
 #define TS_MINX                  300
 #define TS_MINY                  300
@@ -127,7 +131,6 @@
 
 // RFID Polling
 #define RFID_POLL_INTERVAL_MS    100
-#define RFID_DEBOUNCE_MS         3000   // Prevent reading same card for 3 seconds
 
 // ===============================================
 // STORAGE KEYS (NVS/Preferences)

@@ -151,6 +151,11 @@ void buzzerBeepPattern(int count, int onMs, int offMs) {
 // ===============================================
 
 void apiRequestTask(void* param) {
+    // Stack monitoring - log at start
+    UBaseType_t stackStart = uxTaskGetStackHighWaterMark(nullptr);
+    DEBUG_PRINTF("[API_TASK] Stack free at start: %u words (%u bytes)\n", 
+                 stackStart, stackStart * sizeof(StackType_t));
+    
     AuthData auth = *(AuthData*)param;
     delete (AuthData*)param;
     
@@ -163,6 +168,11 @@ void apiRequestTask(void* param) {
     g_processingResponse = resp;
     g_processingSuccess = ok && resp.success;
     g_processingDone = true;
+    
+    // Stack monitoring - log before exit (minimum free space during execution)
+    UBaseType_t stackEnd = uxTaskGetStackHighWaterMark(nullptr);
+    DEBUG_PRINTF("[API_TASK] Stack watermark at end: %u words (%u bytes)\n", 
+                 stackEnd, stackEnd * sizeof(StackType_t));
     
     vTaskDelete(nullptr);
 }
@@ -300,26 +310,20 @@ void setup() {
     // Force output to USB CDC
     Serial.setDebugOutput(true);
     
-    Serial.println("\n\n");
-    Serial.println("=================================");
-    Serial.println("    RCP System Starting...");
-    Serial.println("=================================");
-    
-    if (psramFound()) {
-        Serial.println("✓ PSRAM OK");
-        Serial.printf("Size: %.2f MB\n", ESP.getPsramSize() / 1024.0 / 1024.0);
-    } else {
-        Serial.println("✗ PSRAM NOT FOUND!");
-    }
-
-    
     DEBUG_PRINTLN("\n\n=================================");
     DEBUG_PRINTLN("    RCP System Starting...");
     DEBUG_PRINTLN("=================================\n");
     
+    if (psramFound()) {
+        DEBUG_PRINTLN("✓ PSRAM OK");
+        DEBUG_PRINTF("Size: %.2f MB\n", ESP.getPsramSize() / 1024.0 / 1024.0);
+    } else {
+        DEBUG_PRINTLN("✗ PSRAM NOT FOUND!");
+    }
+    
     // Initialize hardware
     initHardware();
-
+    
     // Prepare background processing worker (async FTP + API)
     ensureProcessingWorker();
     
@@ -521,7 +525,6 @@ void runTouchCalibration() {
     // Apply calibration
     touchSetCalibration(minX, maxX, minY, maxY);
     
-    // Save to NVS (TODO: add storage functions)
     DEBUG_PRINTF("[CAL] Calibration complete: X(%d-%d) Y(%d-%d)\n", minX, maxX, minY, maxY);
     
     // Show success
@@ -729,12 +732,15 @@ void handleStateWiFiList() {
     if (g_ctx.needsRedraw) {
         DEBUG_PRINTLN("[WIFI] Displaying network list...");
         
-        // Initialize and scan networks
+        // Initialize async scan
         screenWiFiListInit();
         screenWiFiListDraw();
         
         g_ctx.needsRedraw = false;
     }
+    
+    // Update async scan status
+    screenWiFiListUpdate();
     
     // Handle touch input
     touchUpdate();
@@ -1041,21 +1047,36 @@ void handleStateIdle() {
         }
     }
 
-    // Poll RFID reader
-    static String lastUID = "";
-    static unsigned long lastUIDTime = 0;
+    // Poll RFID reader - Extended cache (8 UIDs) for duplicate prevention
+    static String uidCache[RFID_CACHE_SIZE] = {""};
+    static unsigned long uidCacheTimes[RFID_CACHE_SIZE] = {0};
+    static int cacheIndex = 0;
     
     if (rfidPoll()) {
         String currentUID = rfidGetUID();
         
-        // Debounce: ignore same card within RFID_DEBOUNCE_MS
-        if (currentUID == lastUID && (millis() - lastUIDTime < RFID_DEBOUNCE_MS)) {
-            DEBUG_PRINTLN("[IDLE] Same card detected too soon - ignoring");
+        // Extended cache: check if UID was scanned recently (last 8 UIDs within 1.5s)
+        unsigned long now = millis();
+        bool isDuplicate = false;
+        
+        for (int i = 0; i < RFID_CACHE_SIZE; i++) {
+            if (uidCache[i] == currentUID && (now - uidCacheTimes[i] < RFID_DEBOUNCE_MS)) {
+                isDuplicate = true;
+                DEBUG_PRINTF("[IDLE] Duplicate UID from cache[%d], ignoring\n", i);
+                break;
+            }
+        }
+        
+        if (isDuplicate) {
             return;
         }
         
-        lastUID = currentUID;
-        lastUIDTime = millis();
+        // Add to cache (circular buffer)
+        uidCache[cacheIndex] = currentUID;
+        uidCacheTimes[cacheIndex] = now;
+        cacheIndex = (cacheIndex + 1) % RFID_CACHE_SIZE;
+        
+        DEBUG_PRINTF("[IDLE] New UID added to cache, index: %d\n", cacheIndex);
         
         g_ctx.authData.method = AUTH_RFID;
         g_ctx.authData.uid = currentUID;
@@ -1096,8 +1117,16 @@ void handleStateIdle() {
             displayPrint(uid.c_str());
         }
         
-        delay(2000);  // Show for 2 seconds
-        g_ctx.changeState(STATE_PROCESSING);
+        g_ctx.needsRedraw = false;
+    }
+    
+    // Show UID for 2 seconds before processing
+    if (g_ctx.authData.method == AUTH_RFID && !g_ctx.authData.uid.isEmpty()) {
+        if (g_ctx.getStateElapsedTime() > 2000) {
+            g_ctx.changeState(STATE_PROCESSING);
+            return;
+        }
+        return; // Wait for timeout
     }
     
     // Check touch on PIN CODE button
@@ -1121,11 +1150,6 @@ void handleStateIdle() {
             }
         }
     }
-    
-    // TODO: Check WiFi connection (keepalive)
-    // if (!WiFi.isConnected()) {
-    //     g_ctx.changeState(STATE_WIFI_CONNECTING);
-    // }
 }
 
 void handleStatePinEntry() {

@@ -50,18 +50,47 @@ void screenWiFiListInit() {
     networkCount = 0;
     isScanning = true;
     
-    DEBUG_PRINTLN("[WIFI_LIST] Initializing...");
+    DEBUG_PRINTLN("[WIFI_LIST] Initializing with async scan...");
     
-    // Start WiFi scan
+    // Start async WiFi scan
     wifiManagerInit();
-    int n = wifiScanNetworks(false);  // Blocking scan
-    
-    if (n > 0) {
-        wifiGetNetworksSorted(networks, 20, networkCount);
-        DEBUG_PRINTF("[WIFI_LIST] Found %d networks\n", networkCount);
+    wifiScanNetworks(true);  // Async scan - non-blocking
+}
+
+void screenWiFiListUpdate() {
+    if (isScanning) {
+        int n = wifiScanComplete();
+        
+        if (n == -1) {
+            // Still scanning - show animation on screen
+            static unsigned long lastDot = 0;
+            static int dotCount = 0;
+            
+            if (millis() - lastDot > 300) {
+                lastDot = millis();
+                dotCount = (dotCount % 3) + 1;
+                
+                // Update scanning text with dots
+                displayFillRect(0, 30, SCREEN_WIDTH, 20, COLOR_BG_DARK);
+                String scanText = "Skanowanie";
+                for (int i = 0; i < dotCount; i++) scanText += ".";
+                displayPrintCentered(scanText, 30, FONT_SIZE_NORMAL, COLOR_ACCENT_BLUE);
+            }
+            return;  // Continue waiting
+        }
+        
+        // Scan complete
+        isScanning = false;
+        
+        if (n > 0) {
+            wifiGetNetworksSorted(networks, 20, networkCount);
+            DEBUG_PRINTF("[WIFI_LIST] Async scan complete: %d networks\n", networkCount);
+            wifiScanDelete();  // Free memory
+        } else {
+            networkCount = 0;
+            DEBUG_PRINTLN("[WIFI_LIST] No networks found");
+        }
     }
-    
-    isScanning = false;
 }
 
 // ===============================================

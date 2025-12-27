@@ -14,8 +14,14 @@ struct WiFiNetwork;
 // Initialize WiFi in station mode
 void wifiManagerInit();
 
-// Scan for available networks (returns number found)
+// Scan for available networks (returns number found, or -1 if in progress)
 int wifiScanNetworks(bool async = false);
+
+// Check scan completion status (for async scans)
+int wifiScanComplete();
+
+// Delete scan results and free memory
+void wifiScanDelete();
 
 // Get scanned network count
 int wifiGetNetworkCount();
