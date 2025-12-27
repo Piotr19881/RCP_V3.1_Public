@@ -1,0 +1,16 @@
+.pio/
+.vscode/
+.idea/
+*.log
+*.tmp
+*.pyc
+*.pyo
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+.env
+.cache/
+config_private.h
+include/config_private.h
+test/API.PHP
