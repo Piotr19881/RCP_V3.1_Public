@@ -1,0 +1,16 @@
+#pragma once
+
+// Kopia wzorcowa. Utwórz config_private.h (gitignored) i uzupełnij danymi.
+// Ten plik NIE powinien zawierać prawdziwych haseł w repozytorium publicznym.
+
+#define FTP_USER "faktury@promirbud.eu"   // <-- podaj prawdziwy login
+#define FTP_PASS "haslo_FTP_tutaj"        // <-- podaj prawdziwe hasło
+// Opcjonalnie możesz nadpisać host/port/timeout/path
+// #define FTP_HOST "serwer2561389.home.pl"
+// #define FTP_PORT 21
+// #define FTP_TIMEOUT 30
+// #define FTP_PATH "faktury/RCP"
+
+// API nie wymaga sekretu, ale możesz nadpisać URL/timeout
+// #define API_URL "http://www.promirbud.eu/faktury/api.php"
+// #define API_TIMEOUT_MS 10000

@@ -14,3 +14,4 @@ Thumbs.db
 config_private.h
 include/config_private.h
 test/API.PHP
+test/

@@ -23,10 +23,11 @@ Rejestracja czasu pracy z RFID/PIN, zdjęciem z kamery i wysyłką na FTP + wery
 - Port: ustaw w `platformio.ini` lub podaj `--upload-port COMx`
 
 ## Konfiguracja (include/config.h)
-- FTP: `FTP_HOST`, `FTP_USER`, `FTP_PASS`, `FTP_PATH` (użyj ścieżki relatywnej do root FTP, np. `faktury/RCP` lub `RCP` w zależności od serwera)
-- API: `API_URL` (domyślnie `http://www.promirbud.eu/faktury/api.php`)
-- Kamera: piny dla ESP32-S3-EYE
-- USB CDC: włączone przez `-DARDUINO_USB_CDC_ON_BOOT=1`
+- Sekrety: skopiuj `include/config_private.h.sample` do `include/config_private.h` (ten plik jest w `.gitignore`) i uzupełnij `FTP_USER`/`FTP_PASS` oraz ewentualnie `FTP_PATH` zgodnie z root FTP.
+- FTP: `FTP_HOST`, `FTP_USER`, `FTP_PASS`, `FTP_PATH` (relatywnie do root FTP, np. `faktury/RCP` albo `RCP`).
+- API: `API_URL` (domyślnie `http://www.promirbud.eu/faktury/api.php`).
+- Kamera: piny dla ESP32-S3-EYE.
+- USB CDC: włączone przez `-DARDUINO_USB_CDC_ON_BOOT=1`.
 
 ## Przepływ
 1. BOOT → sprawdzenie NVS, ew. łączenie z zapisaną siecią
