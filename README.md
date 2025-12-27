@@ -2,6 +2,10 @@
 
 Rejestracja czasu pracy z RFID/PIN, zdjęciem z kamery i wysyłką na FTP + weryfikacją przez API.
 
+## Schemat połączeń
+
+![Schemat połączeń](docs/schemat.png)
+
 ## Sprzęt
 - ESP32-S3-DevKitC-1 (8 MB Flash, 8 MB PSRAM)
 - Kamera OV2640 (ESP32-S3-EYE pinout)
