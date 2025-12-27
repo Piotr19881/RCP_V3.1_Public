@@ -74,6 +74,20 @@ void storageClearWiFiCredentials() {
     preferences.remove(NVS_KEY_WIFI_PASS);
 }
 
+bool storageSaveWiFiStatus(int status) {
+    if (!storageInitialized) return false;
+    
+    DEBUG_PRINTF("[STORAGE] Saving WiFi status: %d\n", status);
+    preferences.putInt(NVS_KEY_WIFI_STATUS, status);
+    
+    return true;
+}
+
+int storageGetWiFiStatus() {
+    if (!storageInitialized) return 0;  // WIFI_STATUS_UNKNOWN
+    return preferences.getInt(NVS_KEY_WIFI_STATUS, 0);
+}
+
 // ===============================================
 // DEVICE SETTINGS
 // ===============================================

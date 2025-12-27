@@ -15,6 +15,10 @@ String storageGetWiFiPassword();
 bool storageHasWiFiCredentials();
 void storageClearWiFiCredentials();
 
+// WiFi connection status
+bool storageSaveWiFiStatus(int status);
+int storageGetWiFiStatus();
+
 // Device settings
 String storageGetDeviceID();
 uint8_t storageGetBrightness();

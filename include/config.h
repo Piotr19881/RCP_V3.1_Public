@@ -69,6 +69,8 @@
 #define WIFI_TIMEOUT_MS          10000
 #define WIFI_RETRY_DELAY_MS      2000
 #define WIFI_MAX_RETRIES         3
+#define WIFI_RECONNECT_INTERVAL_MS   5000   // Auto-reconnect check interval
+#define WIFI_MAX_RECONNECT_ATTEMPTS  3      // Max auto-reconnect tries before giving up
 
 // FTP Configuration (override in config_private.h for secrets)
 #ifndef FTP_HOST
@@ -95,7 +97,13 @@
 #define API_URL                  "http://www.promirbud.eu/faktury/api.php"
 #endif
 #ifndef API_TIMEOUT_MS
-#define API_TIMEOUT_MS           5000
+#define API_TIMEOUT_MS           3000   // Reduced from 5000 for faster response
+#endif
+#ifndef API_MAX_RETRIES
+#define API_MAX_RETRIES          2      // Reduced from 3 to avoid long delays
+#endif
+#ifndef API_RETRY_DELAY_MS
+#define API_RETRY_DELAY_MS       500    // Reduced from 1000 for faster retry
 #endif
 
 // Timeouts (milliseconds)
@@ -105,6 +113,7 @@
 #define TIMEOUT_RESULT_DISPLAY       2000  // Show result briefly (faster powrot do idle)
 #define TIMEOUT_IDLE_DIM            30000  // Dim screen after 30s
 #define TIMEOUT_FACTORY_RESET        5000  // Hold touch for 5s to reset
+#define TIMEOUT_PROCESSING           8000  // Max time for API call (reduced from 15s for faster response)
 
 // Touch Calibration (adjust for your display)
 #define TS_MINX                  300
@@ -118,6 +127,7 @@
 
 // RFID Polling
 #define RFID_POLL_INTERVAL_MS    100
+#define RFID_DEBOUNCE_MS         3000   // Prevent reading same card for 3 seconds
 
 // ===============================================
 // STORAGE KEYS (NVS/Preferences)
@@ -126,6 +136,7 @@
 #define NVS_NAMESPACE            "rcp_config"
 #define NVS_KEY_WIFI_SSID        "wifi_ssid"
 #define NVS_KEY_WIFI_PASS        "wifi_pass"
+#define NVS_KEY_WIFI_STATUS      "wifi_status"
 #define NVS_KEY_DEVICE_ID        "device_id"
 #define NVS_KEY_BRIGHTNESS       "brightness"
 #define NVS_KEY_TIMEOUT_IDLE     "timeout_idle"

@@ -4,6 +4,7 @@
 #include "hardware/display.h"
 #include "ui_theme.h"
 #include "config.h"
+#include "storage/preferences.h"
 
 // ===============================================
 // CONSTANTS
@@ -89,10 +90,24 @@ void drawNetworkItem(int index, int16_t y, bool selected) {
         displayFillRect(15 + i * 5, barY, 4, barHeight, color);
     }
     
-    // SSID
+    // Check if this is the saved network and determine color
+    String savedSSID = storageGetWiFiSSID();
+    int savedStatus = storageGetWiFiStatus();
+    uint16_t ssidColor = COLOR_TEXT_WHITE;  // Default color
+    
+    if (net.ssid == savedSSID) {
+        // This is the saved network - color it based on last connection status
+        if (savedStatus == 1) {  // WIFI_STATUS_OK
+            ssidColor = COLOR_ACCENT_GREEN;  // Green for successful connection
+        } else if (savedStatus == 2) {  // WIFI_STATUS_AUTH_FAILED
+            ssidColor = COLOR_ACCENT_ORANGE;  // Orange for auth failed
+        }
+    }
+    
+    // SSID with color
     displaySetCursor(45, y + 8);
     displaySetTextSize(FONT_SIZE_SMALL);
-    displaySetTextColor(COLOR_TEXT_WHITE);
+    displaySetTextColor(ssidColor);  // Use determined color
     displaySetTextWrap(false);
     
     String ssid = truncateToWidth(net.ssid, SCREEN_WIDTH - 70, FONT_SIZE_SMALL);

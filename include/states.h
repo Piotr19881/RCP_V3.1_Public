@@ -41,6 +41,13 @@ enum AuthMethod {
 // DATA STRUCTURES
 // ===============================================
 
+// WiFi connection status tracking
+enum WiFiConnectionStatus {
+    WIFI_STATUS_UNKNOWN = 0,     // Never connected or status unknown
+    WIFI_STATUS_OK = 1,          // Last connection successful
+    WIFI_STATUS_AUTH_FAILED = 2  // Last connection failed (wrong password)
+};
+
 // WiFi Network Information
 struct WiFiNetwork {
     String ssid;
@@ -117,6 +124,7 @@ struct SystemContext {
     WiFiNetwork selectedNetwork;
     String wifiSSID;
     String wifiPassword;
+    WiFiConnectionStatus wifiConnectionStatus;
     int wifiNetworkCount;
     int wifiSelectedIndex;
     
@@ -128,6 +136,7 @@ struct SystemContext {
     unsigned long stateEnterTime;
     unsigned long lastTouchTime;
     unsigned long lastRFIDPoll;
+    unsigned long lastReconnectAttempt;
     unsigned long pinLockUntil;
     uint8_t pinFailCount;
     
@@ -135,22 +144,28 @@ struct SystemContext {
     bool isConnected;
     bool isProcessing;
     bool needsRedraw;
+    bool autoReconnectEnabled;
+    int reconnectAttempts;
     
     SystemContext() {
         currentState = STATE_BOOT;
         previousState = STATE_BOOT;
         wifiSSID = "";
         wifiPassword = "";
+        wifiConnectionStatus = WIFI_STATUS_UNKNOWN;
         wifiNetworkCount = 0;
         wifiSelectedIndex = 0;
         stateEnterTime = 0;
         lastTouchTime = 0;
         lastRFIDPoll = 0;
+        lastReconnectAttempt = 0;
         pinLockUntil = 0;
         pinFailCount = 0;
         isConnected = false;
         isProcessing = false;
         needsRedraw = true;
+        autoReconnectEnabled = true;
+        reconnectAttempts = 0;
     }
     
     void changeState(SystemState newState) {

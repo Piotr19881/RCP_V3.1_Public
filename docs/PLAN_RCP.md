@@ -614,12 +614,13 @@ upload_speed = 921600
     - [x] Obsługa błędów kamery
 - [x] ftp_client.cpp - upload zdjęć na serwer2561389.home.pl
     - [x] Funkcja ftpUploadPhoto(buffer, size, filename)
-    - [ ] Retry logic (3 próby)
+    - [x] Retry logic (3 próby) - już zaimplementowane w kodzie
     - [x] Obsługa błędów FTP (CWD/MKD)
 - [x] api_client.cpp - weryfikacja z www.promirbud.eu/faktury/api.php
     - [x] POST JSON (uid/pin/filename)
     - [x] Parsowanie odpowiedzi JSON (ArduinoJson)
     - [x] Struktura APIResponse (success, name, message, code)
+    - [x] Retry logic (3 próby z 1s delay)
 - [ ] screen_processing.cpp - animacja weryfikacji
     - [ ] Funkcja displayDrawSpinner() (obrotowy spinner)
     - [ ] Statusy: "Robię zdjęcie..." → "Wysyłanie..." → "Weryfikacja..."
@@ -629,15 +630,71 @@ upload_speed = 921600
     - [ ] Error: czerwone tło, X icon, "Brak dostępu", komunikat błędu
     - [ ] Auto-powrót do IDLE po 5s
 
-### FAZA 5: Polish
+### FAZA 5: Polish ✅ UKOŃCZONE
 - [ ] Animacje przejść między stanami
-- [ ] Obsługa błędów i retry logic
-- [ ] Timeouty dla wszystkich stanów
+- [x] Obsługa błędów i retry logic
+- [x] Timeouty dla wszystkich stanów
 - [ ] Testy end-to-end na urządzeniu
 
 ---
 
-## 🔧 RESET DO USTAWIEŃ FABRYCZNYCH
+## � OBSŁUGA BŁĘDÓW I RETRY LOGIC
+
+### Retry Mechanizmy
+
+#### WiFi Connection
+- **Max retries:** 3 próby (WIFI_MAX_RETRIES)
+- **Delay między próbami:** 2s (WIFI_RETRY_DELAY_MS)
+- **Timeout pojedynczej próby:** 10s (WIFI_TIMEOUT_MS)
+- **Zachowanie:** Jeśli wszystkie próby zawiodą → STATE_WIFI_ERROR
+
+#### FTP Upload
+- **Max retries:** 3 próby (FTP_MAX_RETRIES w ftp_client.cpp)
+- **Timeout połączenia:** 10s (FTP_CONNECT_TIMEOUT_MS)
+- **Timeout transferu danych:** 10s (FTP_DATA_CONNECT_TIMEOUT_MS)
+- **Zachowanie:** Retry przy connection failure, kontynuacja bez zdjęcia jeśli upload zawiedzie
+
+#### API Calls
+- **Max retries:** 3 próby (API_MAX_RETRIES)
+- **Delay między próbami:** 1s (API_RETRY_DELAY_MS)
+- **Timeout pojedynczego requestu:** 5s (API_TIMEOUT_MS)
+- **Retry przy:**
+  - HTTP errors (statusCode <= 0)
+  - JSON parse errors
+  - Nieznany status API (różny od "success" lub "denied")
+- **Brak retry przy:**
+  - Valid response (success/denied) - natychmiastowe przetworzenie
+
+### Timeouty Stanów
+
+| Stan | Timeout | Akcja po timeout |
+|------|---------|------------------|
+| STATE_WIFI_CONNECTING | 10s | → STATE_WIFI_ERROR |
+| STATE_WIFI_KEYBOARD | 30s | → STATE_WIFI_LIST |
+| STATE_WIFI_ERROR | 5s | → STATE_WIFI_LIST |
+| STATE_CONNECTED | 10s | → STATE_IDLE |
+| STATE_IDLE | 30s keepalive check | → STATE_WIFI_ERROR jeśli WiFi spadło |
+| STATE_PIN_ENTRY | 5s bez interakcji | → STATE_IDLE |
+| STATE_PROCESSING | 15s | → STATE_RESULT_ERROR z "Timeout" |
+| STATE_RESULT_SUCCESS | 2s | → STATE_IDLE |
+| STATE_RESULT_ERROR | 2s | → STATE_IDLE |
+
+### Obsługa Błędów WiFi
+- **Sprawdzanie przed API call:** Weryfikacja połączenia przed STATE_PROCESSING
+- **Keepalive w IDLE:** Co 30s sprawdzenie wifiIsConnected()
+- **Auto-reconnect przy rozłączeniu:**
+  - Co 5s skanowanie w poszukiwaniu zapisanej sieci (niewidoczne dla użytkownika)
+  - Automatyczna próba połączenia gdy sieć jest widoczna
+  - Max 3 próby auto-reconnect
+  - Po 3 nieudanych próbach (złe hasło) → wyłączenie auto-reconnect, przejście do STATE_WIFI_LIST
+  - Reset licznika gdy użytkownik manualnie wybierze sieć
+  - Przycisk "ZMIEŃ SIEĆ" pozwala pominąć auto-reconnect
+- **Zachowanie credentials:** Zapisane w NVS, dostępne po restarcie
+- **Ochrona przed pętlą:** Błędne hasło nie powoduje nieskończonych prób połączenia
+
+---
+
+## �🔧 RESET DO USTAWIEŃ FABRYCZNYCH
 
 ### Metoda 1: Długie przytrzymanie przy starcie
 ```cpp

@@ -617,7 +617,10 @@ void handleStateBoot() {
         if (hasCredentials) {
             String ssid = storageGetWiFiSSID();
             String password = storageGetWiFiPassword();
-            DEBUG_PRINTF("[BOOT] Saved network: %s\n", ssid.c_str());
+            g_ctx.wifiConnectionStatus = (WiFiConnectionStatus)storageGetWiFiStatus();
+            
+            DEBUG_PRINTF("[BOOT] Saved network: %s (status: %d)\n", 
+                         ssid.c_str(), g_ctx.wifiConnectionStatus);
             
             g_ctx.wifiSSID = ssid;
             g_ctx.wifiPassword = password;
@@ -682,6 +685,14 @@ void handleStateWiFiConnecting() {
         // Persist credentials so reconnect after reboot works
         storageSaveWiFiCredentials(g_ctx.wifiSSID, g_ctx.wifiPassword);
         
+        // Save successful connection status
+        g_ctx.wifiConnectionStatus = WIFI_STATUS_OK;
+        storageSaveWiFiStatus(WIFI_STATUS_OK);
+        
+        // Reset reconnect state on successful connection
+        g_ctx.reconnectAttempts = 0;
+        g_ctx.autoReconnectEnabled = true;
+        
         g_ctx.changeState(STATE_CONNECTED);
         return;
     }
@@ -691,17 +702,26 @@ void handleStateWiFiConnecting() {
         wl_status_t status = WiFi.status();
         DEBUG_PRINTF("[WIFI] Connection timeout or failed (status: %d)\n", status);
         
+        // Check if it's an authentication failure
+        if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) {
+            g_ctx.wifiConnectionStatus = WIFI_STATUS_AUTH_FAILED;
+            storageSaveWiFiStatus(WIFI_STATUS_AUTH_FAILED);
+            DEBUG_PRINTLN("[WIFI] Authentication failed - saved status");
+        }
+        
         WiFi.disconnect();
         
-        // Show error and go to WiFi list
-        displayClear(COLOR_BG_DARK);
-        displayDrawHeader("BLAD POLACZENIA");
-        displayPrintCentered("Nie mozna polaczyc", 90, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
-        displayPrintCentered("z siecia WiFi", 120, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
-        displayPrintCentered("Dotknij ekran aby kontynuowac", 180, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        // Increment reconnect attempts
+        g_ctx.reconnectAttempts++;
+        DEBUG_PRINTF("[WIFI] Reconnect attempt %d/%d\n", g_ctx.reconnectAttempts, WIFI_MAX_RECONNECT_ATTEMPTS);
         
-        delay(2000);
-        g_ctx.changeState(STATE_WIFI_LIST);
+        // If too many failed attempts, disable auto-reconnect
+        if (g_ctx.reconnectAttempts >= WIFI_MAX_RECONNECT_ATTEMPTS) {
+            DEBUG_PRINTLN("[WIFI] Max reconnect attempts reached, disabling auto-reconnect");
+            g_ctx.autoReconnectEnabled = false;
+        }
+        
+        g_ctx.changeState(STATE_WIFI_ERROR);
     }
 }
 
@@ -728,13 +748,26 @@ void handleStateWiFiList() {
             String ssid = screenWiFiListGetSelectedSSID();
             bool isSecured = screenWiFiListIsSelectedSecured();
             
-            if (isSecured) {
-                // Go to keyboard for password
-                g_ctx.wifiSSID = ssid;
+            // Reset reconnect attempts when user manually selects network
+            g_ctx.reconnectAttempts = 0;
+            g_ctx.autoReconnectEnabled = true;
+            DEBUG_PRINTLN("[WIFI_LIST] Manual network selection - reset reconnect state");
+            
+            g_ctx.wifiSSID = ssid;
+            
+            // Check if this is saved network with OK status - auto-connect without password prompt
+            if (ssid == storageGetWiFiSSID() && g_ctx.wifiConnectionStatus == WIFI_STATUS_OK) {
+                // Saved network with successful last connection - use saved password
+                DEBUG_PRINTLN("[WIFI_LIST] Auto-connecting to saved network (status OK)");
+                g_ctx.wifiPassword = storageGetWiFiPassword();
+                g_ctx.changeState(STATE_WIFI_CONNECTING);
+            }
+            // If auth failed or different network, require password entry
+            else if (isSecured) {
+                DEBUG_PRINTLN("[WIFI_LIST] Secured network - requesting password");
                 g_ctx.changeState(STATE_WIFI_KEYBOARD);
             } else {
-                // Connect directly to open network
-                g_ctx.wifiSSID = ssid;
+                // Open network
                 g_ctx.wifiPassword = "";
                 g_ctx.changeState(STATE_WIFI_CONNECTING);
             }
@@ -788,22 +821,77 @@ void handleStateWiFiError() {
         DEBUG_PRINTLN("[WIFI] Displaying error...");
         
         displayClear(COLOR_BG_DARK);
-        displayDrawHeader("BLAD POLACZENIA");
         
-        displayPrintCentered("Nie udalo sie polaczyc", 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
-        displayPrintCentered("z siecia WiFi", 95, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
-        
-        if (g_ctx.wifiSSID.length() > 0) {
-            displayPrintCentered(g_ctx.wifiSSID, 125, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        if (g_ctx.autoReconnectEnabled && storageHasWiFiCredentials()) {
+            // Auto-reconnect mode - show "Próba ponownego połączenia..."
+            displayDrawHeader("LACZENIE WiFi");
+            displayPrintCentered("Nie udalo sie polaczyc", 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
+            if (g_ctx.wifiSSID.length() > 0) {
+                displayPrintCentered(g_ctx.wifiSSID, 95, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+            }
+            displayPrintCentered("Proba ponownego polaczenia...", 125, FONT_SIZE_NORMAL, COLOR_ACCENT_BLUE);
+            
+            String attemptsText = "Proba " + String(g_ctx.reconnectAttempts) + "/" + String(WIFI_MAX_RECONNECT_ATTEMPTS);
+            displayPrintCentered(attemptsText, 150, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
+            
+            // Button to manually choose network
+            displayDrawButton(60, 190, 200, 40, "ZMIEN SIEC", COLOR_ACCENT_ORANGE, COLOR_TEXT_WHITE, false);
+        } else {
+            // Auto-reconnect disabled - show error and go to list
+            displayDrawHeader("BLAD POLACZENIA");
+            displayPrintCentered("Nie udalo sie polaczyc", 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
+            displayPrintCentered("z siecia WiFi", 95, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
+            
+            if (g_ctx.wifiSSID.length() > 0) {
+                displayPrintCentered(g_ctx.wifiSSID, 125, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+            }
+            
+            displayPrintCentered("Sprawdz haslo", 160, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
+            displayDrawButton(60, 190, 200, 40, "WYBIERZ SIEC", COLOR_ACCENT_GREEN, COLOR_TEXT_WHITE, false);
         }
         
-        displayPrintCentered("Sprawdz haslo i sprobuj ponownie", 160, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
-        
-        // Buttons
-        displayDrawButton(20, 230, 90, 35, "SPROBUJ", COLOR_BUTTON_BG, COLOR_TEXT_WHITE, false);
-        displayDrawButton(130, 230, 90, 35, "POWROT", COLOR_ACCENT_RED, COLOR_TEXT_WHITE, false);
-        
         g_ctx.needsRedraw = false;
+        g_ctx.lastReconnectAttempt = millis();
+    }
+    
+    // Auto-reconnect logic
+    if (g_ctx.autoReconnectEnabled && storageHasWiFiCredentials()) {
+        // Wait 5 seconds between reconnect attempts
+        if (millis() - g_ctx.lastReconnectAttempt >= WIFI_RECONNECT_INTERVAL_MS) {
+            DEBUG_PRINTLN("[WIFI_ERROR] Auto-reconnect: scanning for saved network...");
+            
+            // Quick scan - don't show hidden networks, faster
+            int found = WiFi.scanNetworks(false, true);
+            bool networkVisible = false;
+            
+            if (found > 0) {
+                String savedSSID = g_ctx.wifiSSID;
+                for (int i = 0; i < found; i++) {
+                    if (WiFi.SSID(i) == savedSSID) {
+                        networkVisible = true;
+                        DEBUG_PRINTF("[WIFI_ERROR] Saved network '%s' found, attempting reconnect\n", savedSSID.c_str());
+                        break;
+                    }
+                }
+                WiFi.scanDelete(); // Free memory immediately
+            }
+            
+            if (networkVisible) {
+                // Try to reconnect
+                g_ctx.changeState(STATE_WIFI_CONNECTING);
+            } else {
+                DEBUG_PRINTLN("[WIFI_ERROR] Saved network not visible, waiting...");
+                g_ctx.lastReconnectAttempt = millis();
+                
+                // Update display with dot animation
+                static int dotCount = 0;
+                dotCount = (dotCount % 3) + 1;
+                String dots = "";
+                for (int i = 0; i < dotCount; i++) dots += ".";
+                displayFillRect(0, 125, SCREEN_WIDTH, 20, COLOR_BG_DARK);
+                displayPrintCentered("Proba ponownego polaczenia" + dots, 125, FONT_SIZE_NORMAL, COLOR_ACCENT_BLUE);
+            }
+        }
     }
     
     // Handle touch input
@@ -812,22 +900,14 @@ void handleStateWiFiError() {
         int16_t x, y;
         touchGetPoint(&x, &y);
         
-        // Retry button - go back to keyboard/list
-        if (x >= 20 && x <= 110 && y >= 230 && y <= 265) {
-            DEBUG_PRINTLN("[WIFI_ERROR] Retry pressed");
+        // "ZMIEN SIEC" or "WYBIERZ SIEC" button
+        if (x >= 60 && x <= 260 && y >= 190 && y <= 230) {
+            DEBUG_PRINTLN("[WIFI_ERROR] User chose to select network manually");
+            // Reset reconnect state and go to network list
+            g_ctx.reconnectAttempts = 0;
+            g_ctx.autoReconnectEnabled = true;
             g_ctx.changeState(STATE_WIFI_LIST);
         }
-        // Return button
-        else if (x >= 130 && x <= 220 && y >= 230 && y <= 265) {
-            DEBUG_PRINTLN("[WIFI_ERROR] Return pressed");
-            g_ctx.changeState(STATE_WIFI_LIST);
-        }
-    }
-    
-    // Auto-return to WiFi list after 5 seconds
-    if (g_ctx.isStateTimeout(5000)) {
-        DEBUG_PRINTLN("[WIFI_ERROR] Timeout, returning to list");
-        g_ctx.changeState(STATE_WIFI_LIST);
     }
 }
 
@@ -962,9 +1042,23 @@ void handleStateIdle() {
     }
 
     // Poll RFID reader
+    static String lastUID = "";
+    static unsigned long lastUIDTime = 0;
+    
     if (rfidPoll()) {
+        String currentUID = rfidGetUID();
+        
+        // Debounce: ignore same card within RFID_DEBOUNCE_MS
+        if (currentUID == lastUID && (millis() - lastUIDTime < RFID_DEBOUNCE_MS)) {
+            DEBUG_PRINTLN("[IDLE] Same card detected too soon - ignoring");
+            return;
+        }
+        
+        lastUID = currentUID;
+        lastUIDTime = millis();
+        
         g_ctx.authData.method = AUTH_RFID;
-        g_ctx.authData.uid = rfidGetUID();
+        g_ctx.authData.uid = currentUID;
         g_ctx.authData.timestamp = millis();
         DEBUG_PRINTF("[IDLE] RFID detected: %s\n", g_ctx.authData.uid.c_str());
 
@@ -1093,6 +1187,9 @@ void handleStateProcessing() {
     static bool taskStarted = false;
     static unsigned long lastDotTime = 0;
     static int dotCount = 0;
+    static unsigned long processingStartTime = 0;
+    static TaskHandle_t currentApiTask = nullptr;
+    
     if (g_ctx.needsRedraw) {
         displayClear(COLOR_BG_DARK);
         g_ctx.apiResponse.reset();
@@ -1102,6 +1199,14 @@ void handleStateProcessing() {
         taskStarted = false;
         dotCount = 0;
         lastDotTime = millis();
+        processingStartTime = millis();
+        
+        // Cancel previous task if still running
+        if (currentApiTask != nullptr) {
+            DEBUG_PRINTLN("[PROCESSING] Canceling previous API task");
+            vTaskDelete(currentApiTask);
+            currentApiTask = nullptr;
+        }
 
         // If WiFi dropped before processing, show error
         if (!wifiIsConnected()) {
@@ -1124,15 +1229,27 @@ void handleStateProcessing() {
     // Start async API task once
     if (!taskStarted) {
         AuthData* authCopy = new AuthData(g_ctx.authData);
-        if (xTaskCreate(apiRequestTask, "apiTask", 4096, authCopy, 1, nullptr) == pdPASS) {
+        if (xTaskCreate(apiRequestTask, "apiTask", 4096, authCopy, 1, &currentApiTask) == pdPASS) {
             taskStarted = true;
+            DEBUG_PRINTLN("[PROCESSING] API task started");
         } else {
             delete authCopy;
+            currentApiTask = nullptr;
             g_ctx.apiResponse.message = "Task create failed";
             g_ctx.isProcessing = false;
             g_ctx.changeState(STATE_RESULT_ERROR);
             return;
         }
+    }
+
+    // Check for timeout
+    if (!g_processingDone && (millis() - processingStartTime > TIMEOUT_PROCESSING)) {
+        DEBUG_PRINTLN("[PROCESSING] Timeout exceeded");
+        g_ctx.apiResponse.message = "Timeout - brak odpowiedzi";
+        g_ctx.apiResponse.success = false;
+        g_ctx.isProcessing = false;
+        g_ctx.changeState(STATE_RESULT_ERROR);
+        return;
     }
 
     // Animate dots while waiting (RFID flow)
@@ -1151,6 +1268,7 @@ void handleStateProcessing() {
     // Task finished - use response
     g_ctx.apiResponse = g_processingResponse;
     g_ctx.isProcessing = false;
+    currentApiTask = nullptr;
 
     bool success = g_processingSuccess;
     g_ctx.changeState(success ? STATE_RESULT_SUCCESS : STATE_RESULT_ERROR);
