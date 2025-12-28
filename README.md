@@ -8,6 +8,12 @@
 
 RCP v3.1 is a professional access control system built on ESP32-S3 platform with touchscreen interface, supporting both **online** (WiFi + API) and **offline** (local SQLite database) operation modes. The system features multilingual UI (Polish/English), RFID card authentication, PIN code verification, and comprehensive event logging.
 
+## 🔌 Hardware Schematic
+
+![Hardware Connection Diagram](docs/schemat.png)
+
+*Complete wiring diagram showing ESP32-S3 connections to display, touch, RFID, SD card, and peripherals.*
+
 ## ✨ Key Features
 
 ### 🌐 Dual Operation Modes
