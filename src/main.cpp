@@ -752,8 +752,8 @@ void handleStateBoot() {
         DEBUG_PRINTLN("[BOOT] Initializing system...");
         
         displayClear(COLOR_BG_DARK);
-        displayDrawHeader("SYSTEM RCP");
-        displayPrintCentered("Sprawdzanie...", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+        displayDrawHeader(T(T_SYSTEM_STARTING));
+        displayPrintCentered(T(T_CHECKING), 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
         
         g_ctx.needsRedraw = false;
     }
@@ -765,24 +765,24 @@ void handleStateBoot() {
         if (offlineMode) {
             DEBUG_PRINTLN("[BOOT] Offline mode enabled - skipping WiFi setup");
             displayClear(COLOR_BG_DARK);
-            displayDrawHeader("TRYB OFFLINE");
-            displayPrintCentered("Uruchamianie...", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_ORANGE);
-            displayPrintCentered("Dane lokalne", 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+            displayDrawHeader(T(T_OFFLINE_MODE));
+            displayPrintCentered(T(T_STARTING), 100, FONT_SIZE_NORMAL, COLOR_ACCENT_ORANGE);
+            displayPrintCentered(T(T_LOCAL_DATA), 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
             delay(1500);
             
             // Initialize SD card and database
             if (!g_offlineDBInitialized) {
                 if (!initSDCard()) {
                     displayClear(COLOR_BG_DARK);
-                    displayDrawHeader("BLAD");
-                    displayPrintCentered("Brak karty SD", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
-                    displayPrintCentered("Wloz karte i zrestartuj", 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+                    displayDrawHeader(T(T_ERROR));
+                    displayPrintCentered(T(T_NO_SD_CARD), 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                    displayPrintCentered(T(T_INSERT_CARD_RESTART), 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
                     while(true) { delay(1000); }  // Halt
                 }
                 if (!offlineDBInit()) {
                     displayClear(COLOR_BG_DARK);
-                    displayDrawHeader("BLAD");
-                    displayPrintCentered("Baza danych", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                    displayDrawHeader(T(T_ERROR));
+                    displayPrintCentered(T(T_DATABASE_ERROR), 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
                     displayPrintCentered(offlineDBGetLastError(), 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
                     delay(3000);
                 }
@@ -826,7 +826,7 @@ void handleStateBoot() {
             if (visible) {
                 displayClear(COLOR_BG_DARK);
                 displayDrawHeader("SYSTEM RCP");
-                displayPrintCentered("Znaleziono siec:", 90, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+                displayPrintCentered(T(T_NETWORK_FOUND), 90, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
                 displayPrintCentered(ssid, 120, FONT_SIZE_NORMAL, COLOR_TEXT_HIGHLIGHT);
                 delay(800);
                 g_ctx.changeState(STATE_WIFI_CONNECTING);
@@ -1013,7 +1013,7 @@ void handleStateWiFiError() {
         if (g_ctx.autoReconnectEnabled && storageHasWiFiCredentials()) {
             // Auto-reconnect mode - show "Próba ponownego połączenia..."
             displayDrawHeader("LACZENIE WiFi");
-            displayPrintCentered("Nie udalo sie polaczyc", 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
+            displayPrintCentered(T(T_COULD_NOT_CONNECT), 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
             if (g_ctx.wifiSSID.length() > 0) {
                 displayPrintCentered(g_ctx.wifiSSID, 95, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
             }
@@ -1023,11 +1023,11 @@ void handleStateWiFiError() {
             displayPrintCentered(attemptsText, 150, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
             
             // Button to manually choose network
-            displayDrawButton(60, 190, 200, 40, "ZMIEN SIEC", COLOR_ACCENT_ORANGE, COLOR_TEXT_WHITE, false);
+            displayDrawButton(60, 190, 200, 40, T(T_CHANGE_NETWORK), COLOR_ACCENT_ORANGE, COLOR_TEXT_WHITE, false);
         } else {
             // Auto-reconnect disabled - show error and go to list
-            displayDrawHeader("BLAD POLACZENIA");
-            displayPrintCentered("Nie udalo sie polaczyc", 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
+            displayDrawHeader(T(T_CONNECTION_ERROR));
+            displayPrintCentered(T(T_COULD_NOT_CONNECT), 70, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
             displayPrintCentered("z siecia WiFi", 95, FONT_SIZE_NORMAL, COLOR_TEXT_ERROR);
             
             if (g_ctx.wifiSSID.length() > 0) {
@@ -1035,7 +1035,7 @@ void handleStateWiFiError() {
             }
             
             displayPrintCentered("Sprawdz haslo", 160, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
-            displayDrawButton(60, 190, 200, 40, "WYBIERZ SIEC", COLOR_ACCENT_GREEN, COLOR_TEXT_WHITE, false);
+            displayDrawButton(60, 190, 200, 40, T(T_SELECT_WIFI), COLOR_ACCENT_GREEN, COLOR_TEXT_WHITE, false);
         }
         
         g_ctx.needsRedraw = false;
@@ -1104,7 +1104,7 @@ void handleStateConnected() {
         DEBUG_PRINTLN("[CONNECTED] WiFi connected successfully!");
         
         displayClear(COLOR_BG_DARK);
-        displayDrawHeader("POLACZONO!");
+        displayDrawHeader(T(T_CONNECTED));
         
         // Success icon (checkmark)
         displayFillRoundRect(140, 60, 40, 40, 20, COLOR_ACCENT_GREEN);
@@ -1114,13 +1114,13 @@ void handleStateConnected() {
         displayPrint("V");
         
         // Network info
-        displayPrintCentered("Polaczono z siecia:", 115, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+        displayPrintCentered(T(T_CONNECTED_TO), 115, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
         displayPrintCentered(g_ctx.wifiSSID, 140, FONT_SIZE_NORMAL, COLOR_TEXT_HIGHLIGHT);
         
         String ip = wifiGetIP();
-        displayPrintCentered("IP: " + ip, 165, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
+        displayPrintCentered(String(T(T_IP)) + " " + ip, 165, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
         
-        displayPrintCentered("Ladowanie aplikacji...", 195, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        displayPrintCentered(T(T_LOADING_APP), 195, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
         
         g_ctx.isConnected = true;
         g_ctx.needsRedraw = false;
@@ -1196,11 +1196,11 @@ void handleStateIdle() {
         // RFID text (centered, no extra frame)
         displaySetTextSize(FONT_SIZE_LARGE);
         displaySetTextColor(COLOR_TEXT_WHITE);
-        displayPrintCentered("Przyloz", 72, FONT_SIZE_LARGE, COLOR_TEXT_WHITE);
+        displayPrintCentered(T(T_PLACE_CARD), 72, FONT_SIZE_LARGE, COLOR_TEXT_WHITE);
         displayPrintCentered("karte", 96, FONT_SIZE_LARGE, COLOR_TEXT_WHITE);
         
         // "lub" separator
-        displayPrintCentered("- lub -", 165, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
+        displayPrintCentered(T(T_OR), 165, FONT_SIZE_SMALL, COLOR_TEXT_GRAY);
         
         // PIN CODE button (bottom half)
         int pinBtnW = SCREEN_WIDTH - 60;
@@ -1220,13 +1220,13 @@ void handleStateIdle() {
         displaySetCursor(pinBtnX + 70, 192);
         displaySetTextSize(FONT_SIZE_NORMAL);
         displaySetTextColor(COLOR_TEXT_WHITE);
-        displayPrint("Wprowadz");
+        displayPrint(T(T_ENTER_CODE));
         displaySetCursor(pinBtnX + 85, 210);
         displayPrint("KOD");
         
         // Footer hint (wrapped)
-        displayPrintCentered("Dotknij aby wprowadzic", 245, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
-        displayPrintCentered("11-cyfrowy kod PIN", 260, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        displayPrintCentered(T(T_TOUCH_TO_ENTER), 245, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+        displayPrintCentered(T(T_11_DIGIT_PIN), 260, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
         
         g_ctx.needsRedraw = false;
 
@@ -1302,7 +1302,7 @@ void handleStateIdle() {
         displaySetCursor(15, 55);
         displaySetTextSize(FONT_SIZE_NORMAL);
         displaySetTextColor(COLOR_TEXT_BLACK);
-        displayPrint("Karta RFID:");
+        displayPrint(T(T_RFID_CARD));
         
         // Display UID in readable font with black text on green background
         displaySetCursor(15, 80);
@@ -1378,7 +1378,7 @@ void handleStatePinEntry() {
         // Show lock info if blocked
         if (millis() < g_ctx.pinLockUntil) {
             unsigned long remaining = (g_ctx.pinLockUntil - millis() + 999) / 1000;
-            displayPrintCentered(String("Blokada ") + remaining + "s", SCREEN_HEIGHT - 30, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+            displayPrintCentered(String(T(T_LOCKOUT)) + " " + remaining + "s", SCREEN_HEIGHT - 30, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
         }
         
         g_ctx.needsRedraw = false;
@@ -1390,7 +1390,7 @@ void handleStatePinEntry() {
         if (millis() - lastUpdate > 500) {
             unsigned long remaining = (g_ctx.pinLockUntil - millis() + 999) / 1000;
             displayFillRect(0, SCREEN_HEIGHT - 40, SCREEN_WIDTH, 20, COLOR_BG_DARK);
-            displayPrintCentered(String("Blokada ") + remaining + "s", SCREEN_HEIGHT - 30, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+            displayPrintCentered(String(T(T_LOCKOUT)) + " " + remaining + "s", SCREEN_HEIGHT - 30, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
             lastUpdate = millis();
         }
         return;
@@ -1464,8 +1464,8 @@ void handleStateProcessing() {
                 g_offlineDBInitialized = true;
             }
             
-            displayDrawHeader("TRYB OFFLINE");
-            displayPrintCentered("Weryfikacja lokalna...", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+            displayDrawHeader(T(T_OFFLINE_MODE));
+            displayPrintCentered(T(T_LOCAL_VERIFICATION), 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
         } else {
             // ONLINE MODE - check WiFi
             if (!wifiIsConnected()) {
@@ -1475,11 +1475,11 @@ void handleStateProcessing() {
             }
             
             if (g_ctx.authData.method == AUTH_PIN) {
-                displayPrintCentered("Sprawdzanie kodu", 80, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+                displayPrintCentered(T(T_CHECKING_CODE), 80, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
                 displayPrintCentered("/ - \\", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
             } else {
-                displayDrawHeader("WERYFIKACJA");
-                displayPrintCentered("Rejestracja", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+                displayDrawHeader(T(T_VERIFICATION));
+                displayPrintCentered(T(T_REGISTRATION), 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
                 displayPrintCentered(" ", 140, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN); // placeholder
             }
         }
@@ -1622,10 +1622,10 @@ void handleStateResultSuccess() {
         bool isExit = (typeUpper == "WYJSCIE");
            uint16_t headerColor = isExit ? COLOR_ACCENT_ORANGE : COLOR_ACCENT_GREEN;
            if (isExit) {
-               displayPrintCentered("DO", SCREEN_HEIGHT / 2 - 40, FONT_SIZE_LARGE, headerColor);
+               displayPrintCentered(T(T_GOODBYE), SCREEN_HEIGHT / 2 - 40, FONT_SIZE_LARGE, headerColor);
                displayPrintCentered("WIDZENIA", SCREEN_HEIGHT / 2 - 10, FONT_SIZE_LARGE, headerColor);
            } else {
-               displayPrintCentered("WITAJ", SCREEN_HEIGHT / 2 - 30, FONT_SIZE_XLARGE, headerColor);
+               displayPrintCentered(T(T_WELCOME), SCREEN_HEIGHT / 2 - 30, FONT_SIZE_XLARGE, headerColor);
            }
 
         String name = sanitizePolish(g_ctx.apiResponse.name);
@@ -1665,18 +1665,18 @@ void handleStateResultError() {
         buzzerBeepPattern(6, 200, 100);
 
         if (g_ctx.authData.method == AUTH_PIN) {
-            displayPrintCentered("ZLY", SCREEN_HEIGHT / 2 - 20, FONT_SIZE_XLARGE, COLOR_ACCENT_RED);
+            displayPrintCentered(T(T_WRONG_CODE), SCREEN_HEIGHT / 2 - 20, FONT_SIZE_XLARGE, COLOR_ACCENT_RED);
             displayPrintCentered("KOD", SCREEN_HEIGHT / 2 + 10, FONT_SIZE_XLARGE, COLOR_ACCENT_RED);
             g_ctx.pinFailCount++;
             if (g_ctx.pinFailCount >= 3) {
                 g_ctx.pinLockUntil = millis() + 15000; // 15s lockout
                 g_ctx.pinFailCount = 0;
-                displayPrintCentered("Blokada 15s", SCREEN_HEIGHT - 40, FONT_SIZE_NORMAL, COLOR_TEXT_DIM);
+                displayPrintCentered(String(T(T_LOCKOUT)) + " 15s", SCREEN_HEIGHT - 40, FONT_SIZE_NORMAL, COLOR_TEXT_DIM);
             }
         } else {
-            displayDrawHeader("BLAD");
+            displayDrawHeader(T(T_ERROR_UPPER));
             displayPrintCentered(g_ctx.apiResponse.message.length() ? g_ctx.apiResponse.message : "Brak kolejki", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
-            displayPrintCentered("Sprobuj ponownie", 155, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+            displayPrintCentered(T(T_TRY_AGAIN), 155, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
         }
 
         g_ctx.needsRedraw = false;
@@ -1705,49 +1705,49 @@ void handleStateSettings() {
         DEBUG_PRINTLN("[SETTINGS] Showing settings menu...");
         displayClear(COLOR_BG_DARK);
         
-        displayDrawHeader("USTAWIENIA");
+        displayDrawHeader(T(T_SETTINGS));
         
         if (!changingPIN && !changingAPIUrl) {
             // Main settings menu
             displaySetTextSize(1);
             displaySetTextColor(COLOR_TEXT_WHITE);
             displaySetCursor(20, 45);
-            displayPrint("1. Zmien kod dostepu");
+            displayPrint(String("1. ") + T(T_CHANGE_ACCESS_CODE));
             displaySetTextColor(COLOR_TEXT_DIM);
             displaySetCursor(20, 65);
-            displayPrint("2. Tryb offline");
+            displayPrint(String("2. ") + T(T_OFFLINE_MODE));
             
             // Show current offline mode status
             if (storageGetOfflineMode()) {
                 displaySetTextColor(COLOR_ACCENT_GREEN);
                 displaySetCursor(180, 65);
-                displayPrint("[ON]");
+                displayPrint(T(T_ON));
             } else {
                 displaySetTextColor(COLOR_TEXT_GRAY);
                 displaySetCursor(180, 65);
-                displayPrint("[OFF]");
+                displayPrint(T(T_OFF));
             }
             
             displaySetTextColor(COLOR_TEXT_DIM);
             displaySetCursor(20, 85);
-            displayPrint("3. Ustawienia API");
+            displayPrint(String("3. ") + T(T_API_SETTINGS));
             displaySetCursor(20, 105);
-            displayPrint("4. Info system");
+            displayPrint(String("4. ") + T(T_SYSTEM_INFO));
             displaySetCursor(20, 125);
-            displayPrint("5. Reset fabryczny");
+            displayPrint(String("5. ") + T(T_FACTORY_RESET));
             
             displaySetTextSize(1);
             displaySetTextColor(COLOR_TEXT_DIM);
             displaySetCursor(20, SCREEN_HEIGHT - 40);
-            displayPrint("Dotknij cyfre aby wybrac");
+            displayPrint(T(T_TOUCH_NUMBER_SELECT));
             displaySetCursor(20, SCREEN_HEIGHT - 25);
-            displayPrint("Przytrzymaj 3s aby wyjsc");
+            displayPrint(T(T_HOLD_3S_EXIT));
         } else if (changingAPIUrl) {
             // API URL change screen
             displaySetTextSize(1);
             displaySetTextColor(COLOR_TEXT_WHITE);
             displaySetCursor(20, 50);
-            displayPrint("Nowy adres API:");
+            displayPrint(T(T_NEW_API_URL));
             
             // Display entered URL (truncated if too long)
             String urlDisplay = newAPIUrl;
@@ -1763,7 +1763,7 @@ void handleStateSettings() {
             displaySetTextSize(1);
             displaySetTextColor(COLOR_TEXT_GRAY);
             displaySetCursor(20, 100);
-            displayPrint("Aktualny:");
+            displayPrint(T(T_CURRENT));
             displaySetCursor(20, 115);
             String currentAPI = storageGetAPIUrl();
             if (currentAPI.length() > 35) {
@@ -1774,17 +1774,17 @@ void handleStateSettings() {
             // Instructions
             displaySetTextColor(COLOR_TEXT_DIM);
             displaySetCursor(20, 145);
-            displayPrint("Klawiatura pojawi sie ponizej");
+            displayPrint(T(T_KEYBOARD_BELOW));
             displaySetCursor(20, 160);
-            displayPrint("OK: zapisz nowy URL");
+            displayPrint(T(T_OK_SAVE_URL));
             displaySetCursor(20, 175);
-            displayPrint("CANCEL: anuluj");
+            displayPrint(T(T_CANCEL));
         } else {
             // PIN change screen
             displaySetTextSize(2);
             displaySetTextColor(COLOR_TEXT_WHITE);
             displaySetCursor(20, 60);
-            displayPrint("Nowy kod (11 cyfr):");
+            displayPrint(T(T_NEW_CODE_11_DIGITS));
             
             // Display entered PIN
             String pinDisplay = "";
@@ -1803,11 +1803,11 @@ void handleStateSettings() {
             displaySetTextSize(1);
             displaySetTextColor(COLOR_TEXT_DIM);
             displaySetCursor(20, 160);
-            displayPrint("Dotknij cyfry 0-9");
+            displayPrint(T(T_TOUCH_DIGITS_0_9));
             displaySetCursor(20, 180);
-            displayPrint("Backspace: usuwa");
+            displayPrint(T(T_BACKSPACE_DELETE));
             displaySetCursor(20, 200);
-            displayPrint("OK: zapisz nowy kod");
+            displayPrint(T(T_OK_SAVE_CODE));
         }
         
         g_ctx.needsRedraw = false;
@@ -1853,20 +1853,20 @@ void handleStateSettings() {
                 displaySetCursor(20, 80);
                 displayPrint("WiFi: " + storageGetWiFiSSID());
                 displaySetCursor(20, 100);
-                displayPrint("IP: " + wifiGetIP());
+                displayPrint(String(T(T_IP)) + " " + wifiGetIP());
                 displaySetCursor(20, 120);
                 displayPrint("PSRAM: " + String(ESP.getPsramSize() / 1024) + " KB");
                 displaySetCursor(20, 140);
-                displayPrint("Free heap: " + String(ESP.getFreeHeap() / 1024) + " KB");
+                displayPrint(String(T(T_FREE_HEAP)) + " " + String(ESP.getFreeHeap() / 1024) + " KB");
                 buzzerBeepPattern(1, 100, 0);
                 delay(5000);
                 g_ctx.needsRedraw = true;
             } else if (y >= 125 && y <= 140) {
                 // Option 5: Factory reset (requires confirmation)
                 displayClear(COLOR_BG_DARK);
-                displayDrawHeader("RESET FABRYCZNY");
-                displayPrintCentered("Przytrzymaj 5s", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
-                displayPrintCentered("aby potwierdzic", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                displayDrawHeader(T(T_FACTORY_RESET));
+                displayPrintCentered(T(T_HOLD_5S_CONFIRM), 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                displayPrintCentered(T(T_TO_CONFIRM), 120, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
                 
                 unsigned long startPress = millis();
                 bool confirmed = false;
@@ -1901,11 +1901,11 @@ void handleStateSettings() {
                 if (newAPIUrl.length() > 0) {
                     if (storageSetAPIUrl(newAPIUrl)) {
                         displayClear(COLOR_BG_DARK);
-                        displayPrintCentered("URL ZAPISANY", 100, FONT_SIZE_LARGE, COLOR_SUCCESS);
+                        displayPrintCentered(T(T_URL_SAVED), 100, FONT_SIZE_LARGE, COLOR_SUCCESS);
                         buzzerBeepPattern(2, 200, 200);
                         delay(2000);
                     } else {
-                        displayPrintCentered("BLAD ZAPISU!", 180, FONT_SIZE_NORMAL, COLOR_ERROR);
+                        displayPrintCentered(T(T_SAVE_ERROR), 180, FONT_SIZE_NORMAL, COLOR_ERROR);
                         buzzerBeepPattern(3, 100, 100);
                         delay(2000);
                     }
@@ -1934,7 +1934,7 @@ void handleStateSettings() {
                     // Save new PIN
                     if (storageSetSettingsPIN(newPIN)) {
                         displayClear(COLOR_BG_DARK);
-                        displayPrintCentered("KOD ZMIENIONY", 100, FONT_SIZE_LARGE, COLOR_SUCCESS);
+                        displayPrintCentered(T(T_CODE_CHANGED), 100, FONT_SIZE_LARGE, COLOR_SUCCESS);
                         buzzerBeepPattern(2, 200, 200);
                         delay(2000);
                         
@@ -1942,7 +1942,7 @@ void handleStateSettings() {
                         newPIN = "";
                         g_ctx.needsRedraw = true;
                     } else {
-                        displayPrintCentered("BLAD ZAPISU!", 180, FONT_SIZE_NORMAL, COLOR_ERROR);
+                        displayPrintCentered(T(T_SAVE_ERROR), 180, FONT_SIZE_NORMAL, COLOR_ERROR);
                         buzzerBeepPattern(3, 100, 100);
                         delay(2000);
                         newPIN = "";

@@ -11,7 +11,26 @@
 Thumbs.db
 .env
 .cache/
+
+# Private configuration files (sensitive data)
 config_private.h
 include/config_private.h
-test/API.PHP
+include/api_keys.h
+src/config_private.*
+
+# Test files and temporary data
 test/
+test_users.csv
+test_psram_only.ini
+*.db
+*.db-journal
+*.csv
+
+# Build artifacts
+*.bin
+*.elf
+*.map
+
+# IDE specific
+.vscode/settings.json
+.vscode/c_cpp_properties.json
