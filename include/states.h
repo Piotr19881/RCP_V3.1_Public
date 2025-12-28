@@ -10,6 +10,9 @@
 enum SystemState {
     // Boot & Configuration
     STATE_BOOT,                 // System initialization
+    STATE_LANGUAGE_SELECT,      // Language selection (first time)
+    STATE_MODE_SELECTION,       // Offline/Online mode selection
+    STATE_OFFLINE_INIT,         // Initialize SD card and SQLite
     STATE_WIFI_CONNECTING,      // Connecting to saved network
     STATE_WIFI_LIST,            // Display WiFi network list
     STATE_WIFI_KEYBOARD,        // WiFi password entry
@@ -146,6 +149,7 @@ struct SystemContext {
     bool needsRedraw;
     bool autoReconnectEnabled;
     int reconnectAttempts;
+    bool fromWiFiScreen;  // Track if PIN entry came from WiFi screen
     
     SystemContext() {
         currentState = STATE_BOOT;
@@ -166,6 +170,7 @@ struct SystemContext {
         needsRedraw = true;
         autoReconnectEnabled = true;
         reconnectAttempts = 0;
+        fromWiFiScreen = false;
     }
     
     void changeState(SystemState newState) {

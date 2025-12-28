@@ -89,6 +89,27 @@ int storageGetWiFiStatus() {
 }
 
 // ===============================================
+// API CONFIGURATION
+// ===============================================
+
+bool storageSetAPIUrl(const String& url) {
+    if (!storageInitialized) return false;
+    DEBUG_PRINTF("[STORAGE] API URL set to: %s\n", url.c_str());
+    return preferences.putString("api_url", url);
+}
+
+String storageGetAPIUrl() {
+    if (!storageInitialized) return "";
+    // Default API URL
+    return preferences.getString("api_url", "www.promirbud.eu/faktury/api.php");
+}
+
+bool storageHasAPIUrl() {
+    if (!storageInitialized) return false;
+    return preferences.isKey("api_url");
+}
+
+// ===============================================
 // DEVICE SETTINGS
 // ===============================================
 
@@ -184,4 +205,85 @@ bool storageSetInt(const char* key, int32_t value) {
 int32_t storageGetInt(const char* key, int32_t defaultValue) {
     if (!storageInitialized) return defaultValue;
     return preferences.getInt(key, defaultValue);
+}
+
+// ===============================================
+// OFFLINE MODE SETTINGS
+// ===============================================
+
+#define NVS_KEY_OFFLINE_MODE     "offline_mode"
+#define NVS_KEY_SYNC_PENDING     "sync_pending"
+#define NVS_KEY_LAST_SYNC        "last_sync"
+
+bool storageSetOfflineMode(bool enabled) {
+    if (!storageInitialized) return false;
+    DEBUG_PRINTF("[STORAGE] Offline mode set to: %d\n", enabled);
+    return preferences.putBool(NVS_KEY_OFFLINE_MODE, enabled);
+}
+
+bool storageGetOfflineMode() {
+    if (!storageInitialized) return false;
+    return preferences.getBool(NVS_KEY_OFFLINE_MODE, false);  // Default: online
+}
+
+void storageSetSyncPending(int count) {
+    if (!storageInitialized) return;
+    preferences.putInt(NVS_KEY_SYNC_PENDING, count);
+}
+
+int storageGetSyncPending() {
+    if (!storageInitialized) return 0;
+    return preferences.getInt(NVS_KEY_SYNC_PENDING, 0);
+}
+
+void storageSetLastSyncTime(unsigned long timestamp) {
+    if (!storageInitialized) return;
+    preferences.putULong(NVS_KEY_LAST_SYNC, timestamp);
+}
+
+unsigned long storageGetLastSyncTime() {
+    if (!storageInitialized) return 0;
+    return preferences.getULong(NVS_KEY_LAST_SYNC, 0);
+}
+
+// ===============================================
+// SETTINGS MENU ACCESS
+// ===============================================
+
+#define NVS_KEY_SETTINGS_PIN     "settings_pin"
+#define DEFAULT_SETTINGS_PIN     "00000000000"  // 11 zer
+
+bool storageSetSettingsPIN(const String& pin) {
+    if (!storageInitialized) return false;
+    if (pin.length() != 11) {
+        DEBUG_PRINTLN("[STORAGE] ERROR: Settings PIN must be 11 digits");
+        return false;
+    }
+    DEBUG_PRINTF("[STORAGE] Settings PIN changed\n");
+    return preferences.putString(NVS_KEY_SETTINGS_PIN, pin) > 0;
+}
+
+String storageGetSettingsPIN() {
+    if (!storageInitialized) return DEFAULT_SETTINGS_PIN;
+    return preferences.getString(NVS_KEY_SETTINGS_PIN, DEFAULT_SETTINGS_PIN);
+}
+
+bool storageHasSettingsPIN() {
+    if (!storageInitialized) return false;
+    return preferences.isKey(NVS_KEY_SETTINGS_PIN);
+}
+
+// ===============================================
+// LANGUAGE
+// ===============================================
+
+bool storageSetLanguage(int lang) {
+    if (!storageInitialized) return false;
+    DEBUG_PRINTF("[STORAGE] Language set to: %d\n", lang);
+    return preferences.putInt("language", lang);
+}
+
+int storageGetLanguage() {
+    if (!storageInitialized) return 0;  // Default: Polish
+    return preferences.getInt("language", 0);
 }

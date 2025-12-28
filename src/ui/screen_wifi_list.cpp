@@ -160,54 +160,69 @@ void drawToolbar() {
     displayFillRect(0, TOOLBAR_Y, SCREEN_WIDTH, TOOLBAR_HEIGHT, COLOR_BG_LIGHT);
     displayDrawLine(0, TOOLBAR_Y, SCREEN_WIDTH, TOOLBAR_Y, COLOR_BORDER);
     
-    int btnX1 = 8;
-    int btnX2 = 68;
-    int btnX3 = 128;
-    int btnX4 = 188;
+    int btnX1 = 5;
+    int btnX2 = 55;
+    int btnX3 = 105;
+    int btnX4 = 155;
+    int btnX5 = 205;
     int btnY = TOOLBAR_Y + 8;
+    int btnSize = 40;  // Smaller buttons to fit 5
     
     // Refresh button (circular arrow icon)
     bool refreshEnabled = !isScanning;
     uint16_t refreshColor = refreshEnabled ? COLOR_BUTTON_BG : COLOR_TEXT_DARK;
-    displayFillRoundRect(btnX1, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, refreshColor);
-    displayDrawRoundRect(btnX1, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
+    displayFillRoundRect(btnX1, btnY, btnSize, btnSize, 5, refreshColor);
+    displayDrawRoundRect(btnX1, btnY, btnSize, btnSize, 5, COLOR_BORDER);
     // Draw circular arrow
-    int cx = btnX1 + TOOLBAR_BUTTON_SIZE / 2;
-    int cy = btnY + TOOLBAR_BUTTON_SIZE / 2;
-    displayDrawCircle(cx, cy, 10, COLOR_TEXT_WHITE);
-    displayFillTriangle(cx + 10, cy - 2, cx + 10, cy + 2, cx + 14, cy, COLOR_TEXT_WHITE);
+    int cx = btnX1 + btnSize / 2;
+    int cy = btnY + btnSize / 2;
+    displayDrawCircle(cx, cy, 9, COLOR_TEXT_WHITE);
+    displayFillTriangle(cx + 9, cy - 2, cx + 9, cy + 2, cx + 12, cy, COLOR_TEXT_WHITE);
     
     // Connect button (lightning/plug icon)
     bool connectEnabled = (selectedIndex >= 0);
     uint16_t connectColor = connectEnabled ? COLOR_ACCENT_GREEN : COLOR_TEXT_DARK;
-    displayFillRoundRect(btnX2, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, connectColor);
-    displayDrawRoundRect(btnX2, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
+    displayFillRoundRect(btnX2, btnY, btnSize, btnSize, 5, connectColor);
+    displayDrawRoundRect(btnX2, btnY, btnSize, btnSize, 5, COLOR_BORDER);
     // Draw lightning bolt
-    int lx = btnX2 + TOOLBAR_BUTTON_SIZE / 2;
-    int ly = btnY + 12;
-    displayFillTriangle(lx, ly, lx - 5, ly + 10, lx + 2, ly + 10, COLOR_TEXT_WHITE);
-    displayFillTriangle(lx, ly + 20, lx + 5, ly + 10, lx - 2, ly + 10, COLOR_TEXT_WHITE);
+    int lx = btnX2 + btnSize / 2;
+    int ly = btnY + 10;
+    displayFillTriangle(lx, ly, lx - 4, ly + 8, lx + 1, ly + 8, COLOR_TEXT_WHITE);
+    displayFillTriangle(lx, ly + 18, lx + 4, ly + 10, lx - 1, ly + 10, COLOR_TEXT_WHITE);
+    
+    // Offline mode button (crossed antenna icon)
+    displayFillRoundRect(btnX3, btnY, btnSize, btnSize, 5, COLOR_ACCENT_ORANGE);
+    displayDrawRoundRect(btnX3, btnY, btnSize, btnSize, 5, COLOR_BORDER);
+    // Draw antenna
+    int ax = btnX3 + btnSize / 2;
+    int ay = btnY + btnSize / 2;
+    displayDrawLine(ax, ay + 8, ax, ay - 4, COLOR_TEXT_WHITE);
+    displayDrawLine(ax - 6, ay - 4, ax - 3, ay - 8, COLOR_TEXT_WHITE);
+    displayDrawLine(ax + 6, ay - 4, ax + 3, ay - 8, COLOR_TEXT_WHITE);
+    // Draw cross over antenna (offline indicator)
+    displayDrawLine(ax - 8, ay - 8, ax + 8, ay + 8, COLOR_ACCENT_RED);
+    displayDrawLine(ax - 8, ay + 8, ax + 8, ay - 8, COLOR_ACCENT_RED);
     
     // Up arrow button
     bool upEnabled = (scrollOffset > 0);
     uint16_t upColor = upEnabled ? COLOR_BUTTON_BG : COLOR_TEXT_DARK;
-    displayFillRoundRect(btnX3, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, upColor);
-    displayDrawRoundRect(btnX3, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
+    displayFillRoundRect(btnX4, btnY, btnSize, btnSize, 5, upColor);
+    displayDrawRoundRect(btnX4, btnY, btnSize, btnSize, 5, COLOR_BORDER);
     // Draw up triangle
-    int ux = btnX3 + TOOLBAR_BUTTON_SIZE / 2;
-    int uy = btnY + TOOLBAR_BUTTON_SIZE - 12;
-    displayFillTriangle(ux, uy - 10, ux - 8, uy + 5, ux + 8, uy + 5, COLOR_TEXT_WHITE);
+    int ux = btnX4 + btnSize / 2;
+    int uy = btnY + btnSize - 10;
+    displayFillTriangle(ux, uy - 8, ux - 6, uy + 4, ux + 6, uy + 4, COLOR_TEXT_WHITE);
     
     // Down arrow button
     int maxScroll = networkCount - MAX_VISIBLE_NETWORKS;
     bool downEnabled = (scrollOffset < maxScroll && maxScroll > 0);
     uint16_t downColor = downEnabled ? COLOR_BUTTON_BG : COLOR_TEXT_DARK;
-    displayFillRoundRect(btnX4, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, downColor);
-    displayDrawRoundRect(btnX4, btnY, TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE, 5, COLOR_BORDER);
+    displayFillRoundRect(btnX5, btnY, btnSize, btnSize, 5, downColor);
+    displayDrawRoundRect(btnX5, btnY, btnSize, btnSize, 5, COLOR_BORDER);
     // Draw down triangle
-    int dx = btnX4 + TOOLBAR_BUTTON_SIZE / 2;
-    int dy = btnY + 12;
-    displayFillTriangle(dx, dy + 10, dx - 8, dy - 5, dx + 8, dy - 5, COLOR_TEXT_WHITE);
+    int dx = btnX5 + btnSize / 2;
+    int dy = btnY + 10;
+    displayFillTriangle(dx, dy + 8, dx - 6, dy - 4, dx + 6, dy - 4, COLOR_TEXT_WHITE);
 }
 
 void screenWiFiListDraw() {
@@ -254,13 +269,15 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
     // Check toolbar buttons first (to prevent conflict with network list)
     if (y >= TOOLBAR_Y) {
         int btnY = TOOLBAR_Y + 8;
-        int btnX1 = 8;
-        int btnX2 = 68;
-        int btnX3 = 128;
-        int btnX4 = 188;
+        int btnX1 = 5;
+        int btnX2 = 55;
+        int btnX3 = 105;
+        int btnX4 = 155;
+        int btnX5 = 205;
+        int btnSize = 40;
         
         // Refresh button
-        if (x >= btnX1 && x <= btnX1 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        if (x >= btnX1 && x <= btnX1 + btnSize && y >= btnY && y <= btnY + btnSize) {
             if (!isScanning) {
                 DEBUG_PRINTLN("[WIFI_LIST] Refresh pressed");
                 screenWiFiListInit();
@@ -270,7 +287,7 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
         }
         
         // Connect button
-        if (x >= btnX2 && x <= btnX2 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        if (x >= btnX2 && x <= btnX2 + btnSize && y >= btnY && y <= btnY + btnSize) {
             if (selectedIndex >= 0) {
                 DEBUG_PRINTLN("[WIFI_LIST] Connect pressed");
                 return true;  // Signal state change
@@ -278,8 +295,17 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
             return false;
         }
         
+        // Offline mode button - redirect to PIN entry
+        if (x >= btnX3 && x <= btnX3 + btnSize && y >= btnY && y <= btnY + btnSize) {
+            DEBUG_PRINTLN("[WIFI_LIST] Offline mode button pressed - redirecting to PIN");
+            extern SystemContext g_ctx;
+            g_ctx.fromWiFiScreen = true;  // Mark that we came from WiFi screen
+            g_ctx.changeState(STATE_PIN_ENTRY);
+            return false;
+        }
+        
         // Up arrow
-        if (x >= btnX3 && x <= btnX3 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        if (x >= btnX4 && x <= btnX4 + btnSize && y >= btnY && y <= btnY + btnSize) {
             if (scrollOffset > 0) {
                 scrollOffset--;
                 screenWiFiListDraw();
@@ -288,7 +314,7 @@ bool screenWiFiListHandleTouch(int16_t x, int16_t y) {
         }
         
         // Down arrow
-        if (x >= btnX4 && x <= btnX4 + TOOLBAR_BUTTON_SIZE && y >= btnY && y <= btnY + TOOLBAR_BUTTON_SIZE) {
+        if (x >= btnX5 && x <= btnX5 + btnSize && y >= btnY && y <= btnY + btnSize) {
             int maxScroll = networkCount - MAX_VISIBLE_NETWORKS;
             if (scrollOffset < maxScroll && maxScroll > 0) {
                 scrollOffset++;

@@ -2,7 +2,12 @@
 #include "hardware/display.h"
 #include "states.h"
 #include "ui_theme.h"
+#include "storage/preferences.h"
+#include "config.h"
 #include <Arduino.h>
+
+// Forward declarations
+void buzzerBeepPattern(int count, int onMs, int offMs);
 
 // PIN display area
 #define PIN_DISPLAY_Y 30
@@ -125,8 +130,31 @@ void screenPinHandleTouch(int x, int y) {
             } else if (keyCode == -2) {
                 // OK button - validate PIN
                 if (g_ctx.authData.pin.length() == 11) {
-                    g_ctx.currentState = STATE_PROCESSING;
-                    g_ctx.needsRedraw = true;
+                    // Check if it's the settings access PIN
+                    String settingsPIN = storageGetSettingsPIN();
+                    if (g_ctx.authData.pin == settingsPIN) {
+                        DEBUG_PRINTLN("[PIN] Settings PIN detected - opening settings menu");
+                        buzzerBeepPattern(1, 100, 0);
+                        g_ctx.fromWiFiScreen = false;  // Clear flag
+                        g_ctx.changeState(STATE_SETTINGS);
+                    } else if (g_ctx.fromWiFiScreen) {
+                        // Wrong PIN from WiFi screen - return to WiFi with error feedback
+                        DEBUG_PRINTLN("[PIN] Wrong PIN from WiFi screen - returning to WiFi");
+                        buzzerBeepPattern(3, 100, 100);  // Error beep
+                        displayClear(COLOR_BG_DARK);
+                        displayPrintCentered("NIEPRAWIDLOWY KOD", SCREEN_HEIGHT / 2 - 10, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                        displayPrintCentered("Powrot do sieci...", SCREEN_HEIGHT / 2 + 20, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+                        delay(2000);
+                        g_ctx.authData.pin = "";  // Clear PIN
+                        g_ctx.fromWiFiScreen = false;  // Clear flag
+                        g_ctx.changeState(STATE_WIFI_LIST);
+                    } else {
+                        // Normal authentication
+                        DEBUG_PRINTLN("[PIN] Normal authentication - processing");
+                        buzzerBeepPattern(1, 100, 0);
+                        g_ctx.currentState = STATE_PROCESSING;
+                        g_ctx.needsRedraw = true;
+                    }
                 }
             } else if (keyCode >= 0 && keyCode <= 9) {
                 // Number button

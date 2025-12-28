@@ -3,6 +3,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
+#include <SD_MMC.h>
 #include "config.h"
 #include "states.h"
 #include "ui_theme.h"
@@ -17,6 +18,8 @@
 #include "ui/screen_wifi_list.h"
 #include "ui/screen_keyboard.h"
 #include "ui/screen_pin.h"
+#include "database/offline_db.h"
+#include "i18n.h"
 
 // ===============================================
 // FORWARD DECLARATIONS
@@ -25,9 +28,11 @@
 void initHardware();
 void runTouchCalibration();
 void updateStateMachine();
+void i18nInit();
 
 // State handlers
 void handleStateBoot();
+void handleStateLanguageSelect();
 void handleStateWiFiConnecting();
 void handleStateWiFiList();
 void handleStateWiFiKeyboard();
@@ -38,6 +43,7 @@ void handleStatePinEntry();
 void handleStateProcessing();
 void handleStateResultSuccess();
 void handleStateResultError();
+void handleStateSettings();
 
 // Background processing worker (async FTP + API)
 void ensureProcessingWorker();
@@ -58,6 +64,7 @@ SystemContext g_ctx;
 static volatile bool g_processingDone = false;
 static volatile bool g_processingSuccess = false;
 static APIResponse g_processingResponse;
+static bool g_offlineDBInitialized = false;
 
 // ===============================================
 // HELPER FUNCTIONS
@@ -144,6 +151,49 @@ void buzzerBeepPattern(int count, int onMs, int offMs) {
         buzzerOff();
         if (offMs > 0 && i != count - 1) delay(offMs);
     }
+}
+
+// ===============================================
+// SD CARD INITIALIZATION
+// ===============================================
+
+bool initSDCard() {
+    DEBUG_PRINTLN("[SD] Initializing SD Card (4-bit SD_MMC)...");
+    
+    if (!SD_MMC.begin(SD_MOUNT_POINT, false)) {
+        DEBUG_PRINTLN("[SD] ERROR: SD Card Mount Failed");
+        return false;
+    }
+    
+    uint8_t cardType = SD_MMC.cardType();
+    if (cardType == CARD_NONE) {
+        DEBUG_PRINTLN("[SD] ERROR: No SD card attached");
+        return false;
+    }
+    
+    uint64_t cardSize = SD_MMC.cardSize() / (1024 * 1024);
+    DEBUG_PRINTF("[SD] Card Size: %lluMB\n", cardSize);
+    DEBUG_PRINTF("[SD] Card Type: %s\n", 
+        cardType == CARD_MMC ? "MMC" : 
+        cardType == CARD_SD ? "SDSC" : 
+        cardType == CARD_SDHC ? "SDHC" : "UNKNOWN");
+    
+    // Create directory structure
+    if (!SD_MMC.exists("/rcp")) {
+        DEBUG_PRINTLN("[SD] Creating /rcp directory...");
+        SD_MMC.mkdir("/rcp");
+    }
+    if (!SD_MMC.exists("/rcp/photos")) {
+        DEBUG_PRINTLN("[SD] Creating /rcp/photos directory...");
+        SD_MMC.mkdir("/rcp/photos");
+    }
+    if (!SD_MMC.exists("/rcp/config")) {
+        DEBUG_PRINTLN("[SD] Creating /rcp/config directory...");
+        SD_MMC.mkdir("/rcp/config");
+    }
+    
+    DEBUG_PRINTLN("[SD] SD Card initialized successfully");
+    return true;
 }
 
 // ===============================================
@@ -324,8 +374,21 @@ void setup() {
     // Initialize hardware
     initHardware();
     
+    // Initialize i18n system
+    i18nInit();
+    
     // Prepare background processing worker (async FTP + API)
     ensureProcessingWorker();
+    
+    // Check if language was already selected
+    bool hasLanguage = (storageGetLanguage() != -1);
+    
+    if (!hasLanguage) {
+        // First boot - show language selection immediately
+        DEBUG_PRINTLN("[SETUP] First boot - showing language selection");
+        g_ctx.changeState(STATE_LANGUAGE_SELECT);
+        return;  // Skip calibration on first boot
+    }
     
     // Optional touch calibration (touch screen to start, or wait 3s to skip)
     displayClear(COLOR_BG_DARK);
@@ -550,6 +613,10 @@ void updateStateMachine() {
         case STATE_BOOT:
             handleStateBoot();
             break;
+        
+        case STATE_LANGUAGE_SELECT:
+            handleStateLanguageSelect();
+            break;
             
         case STATE_WIFI_CONNECTING:
             handleStateWiFiConnecting();
@@ -591,6 +658,10 @@ void updateStateMachine() {
             handleStateResultError();
             break;
             
+        case STATE_SETTINGS:
+            handleStateSettings();
+            break;
+            
         default:
             DEBUG_PRINTF("[ERROR] Unknown state: %d\n", g_ctx.currentState);
             g_ctx.changeState(STATE_BOOT);
@@ -601,6 +672,80 @@ void updateStateMachine() {
 // ===============================================
 // STATE HANDLERS - BOOT & WIFI
 // ===============================================
+
+void handleStateLanguageSelect() {
+    if (g_ctx.needsRedraw) {
+        DEBUG_PRINTLN("[LANGUAGE_SELECT] Showing language selection screen");
+        
+        displayClear(COLOR_BG_DARK);
+        
+        // Header - bilingual
+        displayPrintCentered("Select Language", 40, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+        displayPrintCentered("Wybierz jezyk", 65, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+        
+        // Polish button (left side)
+        displayFillRoundRect(30, 120, 120, 80, 8, COLOR_ACCENT_BLUE);
+        displayDrawRoundRect(30, 120, 120, 80, 8, COLOR_TEXT_WHITE);
+        displaySetCursor(60, 145);
+        displaySetTextSize(FONT_SIZE_NORMAL);
+        displaySetTextColor(COLOR_TEXT_WHITE);
+        displayPrint("POLSKI");
+        displaySetCursor(75, 170);
+        displaySetTextSize(FONT_SIZE_SMALL);
+        displaySetTextColor(COLOR_TEXT_GRAY);
+        displayPrint("PL");
+        
+        // English button (right side)
+        displayFillRoundRect(170, 120, 120, 80, 8, COLOR_ACCENT_ORANGE);
+        displayDrawRoundRect(170, 120, 120, 80, 8, COLOR_TEXT_WHITE);
+        displaySetCursor(190, 145);
+        displaySetTextSize(FONT_SIZE_NORMAL);
+        displaySetTextColor(COLOR_TEXT_WHITE);
+        displayPrint("ENGLISH");
+        displaySetCursor(210, 170);
+        displaySetTextSize(FONT_SIZE_SMALL);
+        displaySetTextColor(COLOR_TEXT_GRAY);
+        displayPrint("EN");
+        
+        g_ctx.needsRedraw = false;
+    }
+    
+    // Check for touch input
+    touchUpdate();
+    if (touchWasTouched()) {
+        int16_t x, y;
+        touchGetPoint(&x, &y);
+        
+        // Polish button (left): x=30-150, y=120-200
+        if (x >= 30 && x <= 150 && y >= 120 && y <= 200) {
+            DEBUG_PRINTLN("[LANGUAGE_SELECT] Polish selected");
+            buzzerBeepPattern(1, 100, 0);
+            
+            i18nSetLanguage(LANG_POLISH);
+            storageSetLanguage(LANG_POLISH);
+            
+            displayClear(COLOR_BG_DARK);
+            displayPrintCentered("Polski wybrany!", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
+            delay(800);
+            
+            g_ctx.changeState(STATE_BOOT);
+        }
+        // English button (right): x=170-290, y=120-200
+        else if (x >= 170 && x <= 290 && y >= 120 && y <= 200) {
+            DEBUG_PRINTLN("[LANGUAGE_SELECT] English selected");
+            buzzerBeepPattern(1, 100, 0);
+            
+            i18nSetLanguage(LANG_ENGLISH);
+            storageSetLanguage(LANG_ENGLISH);
+            
+            displayClear(COLOR_BG_DARK);
+            displayPrintCentered("English selected!", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
+            delay(800);
+            
+            g_ctx.changeState(STATE_BOOT);
+        }
+    }
+}
 
 void handleStateBoot() {
     if (g_ctx.needsRedraw) {
@@ -614,6 +759,43 @@ void handleStateBoot() {
     }
     
     if (g_ctx.getStateElapsedTime() > 1000) {
+        // Check if offline mode is enabled
+        bool offlineMode = storageGetOfflineMode();
+        
+        if (offlineMode) {
+            DEBUG_PRINTLN("[BOOT] Offline mode enabled - skipping WiFi setup");
+            displayClear(COLOR_BG_DARK);
+            displayDrawHeader("TRYB OFFLINE");
+            displayPrintCentered("Uruchamianie...", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_ORANGE);
+            displayPrintCentered("Dane lokalne", 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+            delay(1500);
+            
+            // Initialize SD card and database
+            if (!g_offlineDBInitialized) {
+                if (!initSDCard()) {
+                    displayClear(COLOR_BG_DARK);
+                    displayDrawHeader("BLAD");
+                    displayPrintCentered("Brak karty SD", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                    displayPrintCentered("Wloz karte i zrestartuj", 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+                    while(true) { delay(1000); }  // Halt
+                }
+                if (!offlineDBInit()) {
+                    displayClear(COLOR_BG_DARK);
+                    displayDrawHeader("BLAD");
+                    displayPrintCentered("Baza danych", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                    displayPrintCentered(offlineDBGetLastError(), 130, FONT_SIZE_SMALL, COLOR_TEXT_DIM);
+                    delay(3000);
+                }
+                g_offlineDBInitialized = true;
+            }
+            
+            // Go directly to IDLE (no WiFi needed)
+            g_ctx.isConnected = false;  // Mark as offline
+            g_ctx.changeState(STATE_IDLE);
+            return;
+        }
+        
+        // ONLINE MODE - check WiFi credentials
         bool hasCredentials = storageHasWiFiCredentials();
         DEBUG_PRINTF("[BOOT] WiFi credentials check: %s\n", hasCredentials ? "FOUND" : "NOT FOUND");
         
@@ -962,28 +1144,44 @@ void handleStateIdle() {
         displayClear(COLOR_BG_DARK);
         displayDrawHeader("RCP PROMIR-BUD");
 
-        // WiFi signal icon near header title
-        int bars = getSignalBars(wifiGetRSSI());
-        uint16_t barColor = g_ctx.isConnected ? COLOR_ACCENT_GREEN : COLOR_TEXT_GRAY;
-        displayDrawWiFiIcon(SCREEN_WIDTH - 30, 8, bars, barColor);
-        
-        // WiFi status line (single row with SSID + IP)
-        String ssid = g_ctx.isConnected ? wifiGetSSID() : "Brak";
-        String ip = g_ctx.isConnected ? wifiGetIP() : "0.0.0.0";
-        String statusLine = "WiFi: " + ssid + "  IP: " + ip;
+        // Check mode
+        bool offlineMode = storageGetOfflineMode();
         const int statusX = 10;
         const int statusY = 40;
-        int maxWidth = SCREEN_WIDTH - 2 * statusX;
-        while (TEXT_WIDTH(statusLine, FONT_SIZE_SMALL) > maxWidth && ssid.length() > 3) {
-            ssid.remove(ssid.length() - 1);
-            statusLine = "WiFi: " + ssid + "...  IP: " + ip;
+        
+        if (offlineMode) {
+            // OFFLINE MODE - show offline icon and status
+            displayDrawWiFiIcon(SCREEN_WIDTH - 30, 8, 0, COLOR_ACCENT_ORANGE);  // No bars = offline
+            
+            String statusLine = "TRYB: OFFLINE (lokalna baza)";
+            displaySetTextWrap(false);
+            displaySetCursor(statusX, statusY);
+            displaySetTextSize(FONT_SIZE_SMALL);
+            displaySetTextColor(COLOR_ACCENT_ORANGE);
+            displayPrint(statusLine.c_str());
+            displaySetTextWrap(true);
+        } else {
+            // ONLINE MODE - WiFi signal icon near header title
+            int bars = getSignalBars(wifiGetRSSI());
+            uint16_t barColor = g_ctx.isConnected ? COLOR_ACCENT_GREEN : COLOR_TEXT_GRAY;
+            displayDrawWiFiIcon(SCREEN_WIDTH - 30, 8, bars, barColor);
+            
+            // WiFi status line (single row with SSID + IP)
+            String ssid = g_ctx.isConnected ? wifiGetSSID() : "Brak";
+            String ip = g_ctx.isConnected ? wifiGetIP() : "0.0.0.0";
+            String statusLine = "WiFi: " + ssid + "  IP: " + ip;
+            int maxWidth = SCREEN_WIDTH - 2 * statusX;
+            while (TEXT_WIDTH(statusLine, FONT_SIZE_SMALL) > maxWidth && ssid.length() > 3) {
+                ssid.remove(ssid.length() - 1);
+                statusLine = "WiFi: " + ssid + "...  IP: " + ip;
+            }
+            displaySetTextWrap(false);
+            displaySetCursor(statusX, statusY);
+            displaySetTextSize(FONT_SIZE_SMALL);
+            displaySetTextColor(g_ctx.isConnected ? COLOR_ACCENT_GREEN : COLOR_ACCENT_RED);
+            displayPrint(statusLine.c_str());
+            displaySetTextWrap(true);
         }
-        displaySetTextWrap(false);
-        displaySetCursor(statusX, statusY);
-        displaySetTextSize(FONT_SIZE_SMALL);
-        displaySetTextColor(g_ctx.isConnected ? COLOR_ACCENT_GREEN : COLOR_ACCENT_RED);
-        displayPrint(statusLine.c_str());
-        displaySetTextWrap(true);
         
         // Separator line under status row
         displayDrawLine(10, statusY + 10, SCREEN_WIDTH - 10, statusY + 10, COLOR_BORDER);
@@ -1036,14 +1234,17 @@ void handleStateIdle() {
         g_ctx.lastRFIDPoll = millis();
     }
     
-    // Keepalive: check WiFi connectivity every 30s
-    static unsigned long lastWifiCheck = 0;
-    if (millis() - lastWifiCheck > 30000) {
-        lastWifiCheck = millis();
-        if (!wifiIsConnected()) {
-            g_ctx.isConnected = false;
-            g_ctx.changeState(STATE_WIFI_ERROR);
-            return;
+    // Keepalive: check WiFi connectivity every 30s (only in online mode)
+    bool offlineMode = storageGetOfflineMode();
+    if (!offlineMode) {
+        static unsigned long lastWifiCheck = 0;
+        if (millis() - lastWifiCheck > 30000) {
+            lastWifiCheck = millis();
+            if (!wifiIsConnected()) {
+                g_ctx.isConnected = false;
+                g_ctx.changeState(STATE_WIFI_ERROR);
+                return;
+            }
         }
     }
 
@@ -1086,8 +1287,9 @@ void handleStateIdle() {
         // Short beep on card read
         buzzerBeepPattern(1, 500, 0);
 
-        // Verify network before sending
-        if (!wifiIsConnected()) {
+        // Verify network before sending (only in online mode)
+        bool offlineMode = storageGetOfflineMode();
+        if (!offlineMode && !wifiIsConnected()) {
             g_ctx.isConnected = false;
             g_ctx.changeState(STATE_WIFI_ERROR);
             return;
@@ -1141,8 +1343,9 @@ void handleStateIdle() {
             DEBUG_PRINTLN("[IDLE] PIN CODE button pressed");
             g_ctx.authData.reset();
             g_ctx.authData.method = AUTH_PIN;
-            // Check WiFi before entering PIN flow
-            if (!wifiIsConnected()) {
+            // Check WiFi before entering PIN flow (only in online mode)
+            bool offlineMode = storageGetOfflineMode();
+            if (!offlineMode && !wifiIsConnected()) {
                 g_ctx.isConnected = false;
                 g_ctx.changeState(STATE_WIFI_ERROR);
             } else {
@@ -1153,8 +1356,9 @@ void handleStateIdle() {
 }
 
 void handleStatePinEntry() {
-    // Ensure WiFi is available before allowing PIN entry
-    if (!wifiIsConnected()) {
+    // Ensure WiFi is available before allowing PIN entry (only in online mode)
+    bool offlineMode = storageGetOfflineMode();
+    if (!offlineMode && !wifiIsConnected()) {
         g_ctx.isConnected = false;
         g_ctx.changeState(STATE_WIFI_ERROR);
         return;
@@ -1213,6 +1417,7 @@ void handleStateProcessing() {
     static int dotCount = 0;
     static unsigned long processingStartTime = 0;
     static TaskHandle_t currentApiTask = nullptr;
+    static bool offlineProcessed = false;
     
     if (g_ctx.needsRedraw) {
         displayClear(COLOR_BG_DARK);
@@ -1221,6 +1426,7 @@ void handleStateProcessing() {
         g_processingDone = false;
         g_processingSuccess = false;
         taskStarted = false;
+        offlineProcessed = false;
         dotCount = 0;
         lastDotTime = millis();
         processingStartTime = millis();
@@ -1232,24 +1438,132 @@ void handleStateProcessing() {
             currentApiTask = nullptr;
         }
 
-        // If WiFi dropped before processing, show error
-        if (!wifiIsConnected()) {
-            g_ctx.isConnected = false;
-            g_ctx.changeState(STATE_WIFI_ERROR);
-            return;
+        // Check if offline mode is enabled
+        bool offlineMode = storageGetOfflineMode();
+        
+        if (offlineMode) {
+            // OFFLINE MODE - use local database
+            DEBUG_PRINTLN("[PROCESSING] Offline mode - using local database");
+            
+            // Initialize offline DB if needed
+            if (!g_offlineDBInitialized) {
+                if (!initSDCard()) {
+                    g_ctx.apiResponse.message = "Blad karty SD";
+                    g_ctx.apiResponse.success = false;
+                    g_ctx.isProcessing = false;
+                    g_ctx.changeState(STATE_RESULT_ERROR);
+                    return;
+                }
+                if (!offlineDBInit()) {
+                    g_ctx.apiResponse.message = "Blad bazy danych";
+                    g_ctx.apiResponse.success = false;
+                    g_ctx.isProcessing = false;
+                    g_ctx.changeState(STATE_RESULT_ERROR);
+                    return;
+                }
+                g_offlineDBInitialized = true;
+            }
+            
+            displayDrawHeader("TRYB OFFLINE");
+            displayPrintCentered("Weryfikacja lokalna...", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+        } else {
+            // ONLINE MODE - check WiFi
+            if (!wifiIsConnected()) {
+                g_ctx.isConnected = false;
+                g_ctx.changeState(STATE_WIFI_ERROR);
+                return;
+            }
+            
+            if (g_ctx.authData.method == AUTH_PIN) {
+                displayPrintCentered("Sprawdzanie kodu", 80, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+                displayPrintCentered("/ - \\", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
+            } else {
+                displayDrawHeader("WERYFIKACJA");
+                displayPrintCentered("Rejestracja", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
+                displayPrintCentered(" ", 140, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN); // placeholder
+            }
         }
         
-        if (g_ctx.authData.method == AUTH_PIN) {
-            displayPrintCentered("Sprawdzanie kodu", 80, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-            displayPrintCentered("/ - \\", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN);
-        } else {
-            displayDrawHeader("WERYFIKACJA");
-            displayPrintCentered("Rejestracja", 100, FONT_SIZE_NORMAL, COLOR_TEXT_WHITE);
-            displayPrintCentered(" ", 140, FONT_SIZE_NORMAL, COLOR_ACCENT_GREEN); // placeholder
-        }
         g_ctx.needsRedraw = false;
     }
+    
+    // OFFLINE MODE PROCESSING
+    bool offlineMode = storageGetOfflineMode();
+    if (offlineMode && !offlineProcessed) {
+        UserRecord user;
+        bool userFound = false;
+        
+        // Search for user in local database
+        if (g_ctx.authData.method == AUTH_RFID) {
+            DEBUG_PRINTF("[OFFLINE] Searching for RFID: %s\n", g_ctx.authData.uid.c_str());
+            userFound = offlineDBFindUserByRFID(g_ctx.authData.uid, user);
+        } else if (g_ctx.authData.method == AUTH_PIN) {
+            DEBUG_PRINTF("[OFFLINE] Searching for PIN: %s\n", g_ctx.authData.pin.c_str());
+            userFound = offlineDBFindUserByPIN(g_ctx.authData.pin, user);
+        }
+        
+        if (userFound && user.is_active) {
+            DEBUG_PRINTF("[OFFLINE] User found: %s (ID: %d)\n", user.name.c_str(), user.id_pracownika);
+            
+            // Get last event to determine entry/exit type
+            EventRecord lastEvent;
+            bool hasLastEvent = offlineDBGetLastUserEvent(user.id_pracownika, lastEvent);
+            String eventType = "WEJSCIE";
+            
+            if (hasLastEvent) {
+                // Alternate between entry and exit
+                eventType = (lastEvent.event_type == "WEJSCIE") ? "WYJSCIE" : "WEJSCIE";
+            }
+            
+            // Log event to local database
+            EventRecord event;
+            event.id_pracownika = user.id_pracownika;
+            event.timestamp = millis() / 1000;  // Unix timestamp (seconds)
+            event.event_type = eventType;
+            event.auth_method = (g_ctx.authData.method == AUTH_RFID) ? "RFID" : "PIN";
+            event.auth_identifier = (g_ctx.authData.method == AUTH_RFID) ? g_ctx.authData.uid : g_ctx.authData.pin;
+            event.photo_path = "";  // No photo in offline mode
+            event.is_synced = false;
+            
+            if (offlineDBLogEvent(event)) {
+                DEBUG_PRINTLN("[OFFLINE] Event logged successfully");
+                
+                // Update sync pending counter
+                int pending = storageGetSyncPending();
+                storageSetSyncPending(pending + 1);
+                
+                // Fill response
+                g_ctx.apiResponse.success = true;
+                g_ctx.apiResponse.name = user.name;
+                g_ctx.apiResponse.type = eventType;
+                g_ctx.apiResponse.message = "Zapisano lokalnie";
+                
+                g_ctx.isProcessing = false;
+                g_ctx.changeState(STATE_RESULT_SUCCESS);
+            } else {
+                DEBUG_PRINTLN("[OFFLINE] Failed to log event");
+                g_ctx.apiResponse.message = "Blad zapisu";
+                g_ctx.apiResponse.success = false;
+                g_ctx.isProcessing = false;
+                g_ctx.changeState(STATE_RESULT_ERROR);
+            }
+        } else {
+            DEBUG_PRINTLN("[OFFLINE] User not found or inactive");
+            g_ctx.apiResponse.message = userFound ? "Konto nieaktywne" : "Brak uprawnien";
+            g_ctx.apiResponse.success = false;
+            g_ctx.isProcessing = false;
+            g_ctx.changeState(STATE_RESULT_ERROR);
+        }
+        
+        offlineProcessed = true;
+        return;
+    }
 
+    // ONLINE MODE PROCESSING (skip if offline mode)
+    if (offlineMode) {
+        return;  // Already processed offline
+    }
+    
     // Start async API task once
     if (!taskStarted) {
         AuthData* authCopy = new AuthData(g_ctx.authData);
@@ -1374,5 +1688,291 @@ void handleStateResultError() {
         g_ctx.authData.reset();
         g_ctx.apiResponse.reset();
         g_ctx.changeState(STATE_IDLE);
+    }
+}
+
+// ===============================================
+// STATE HANDLER - SETTINGS
+// ===============================================
+
+void handleStateSettings() {
+    static String newPIN = "";
+    static bool changingPIN = false;
+    static bool changingAPIUrl = false;
+    static String newAPIUrl = "";
+    
+    if (g_ctx.needsRedraw) {
+        DEBUG_PRINTLN("[SETTINGS] Showing settings menu...");
+        displayClear(COLOR_BG_DARK);
+        
+        displayDrawHeader("USTAWIENIA");
+        
+        if (!changingPIN && !changingAPIUrl) {
+            // Main settings menu
+            displaySetTextSize(1);
+            displaySetTextColor(COLOR_TEXT_WHITE);
+            displaySetCursor(20, 45);
+            displayPrint("1. Zmien kod dostepu");
+            displaySetTextColor(COLOR_TEXT_DIM);
+            displaySetCursor(20, 65);
+            displayPrint("2. Tryb offline");
+            
+            // Show current offline mode status
+            if (storageGetOfflineMode()) {
+                displaySetTextColor(COLOR_ACCENT_GREEN);
+                displaySetCursor(180, 65);
+                displayPrint("[ON]");
+            } else {
+                displaySetTextColor(COLOR_TEXT_GRAY);
+                displaySetCursor(180, 65);
+                displayPrint("[OFF]");
+            }
+            
+            displaySetTextColor(COLOR_TEXT_DIM);
+            displaySetCursor(20, 85);
+            displayPrint("3. Ustawienia API");
+            displaySetCursor(20, 105);
+            displayPrint("4. Info system");
+            displaySetCursor(20, 125);
+            displayPrint("5. Reset fabryczny");
+            
+            displaySetTextSize(1);
+            displaySetTextColor(COLOR_TEXT_DIM);
+            displaySetCursor(20, SCREEN_HEIGHT - 40);
+            displayPrint("Dotknij cyfre aby wybrac");
+            displaySetCursor(20, SCREEN_HEIGHT - 25);
+            displayPrint("Przytrzymaj 3s aby wyjsc");
+        } else if (changingAPIUrl) {
+            // API URL change screen
+            displaySetTextSize(1);
+            displaySetTextColor(COLOR_TEXT_WHITE);
+            displaySetCursor(20, 50);
+            displayPrint("Nowy adres API:");
+            
+            // Display entered URL (truncated if too long)
+            String urlDisplay = newAPIUrl;
+            if (urlDisplay.length() > 35) {
+                urlDisplay = urlDisplay.substring(0, 32) + "...";
+            }
+            displaySetTextSize(1);
+            displaySetTextColor(COLOR_ACCENT_GREEN);
+            displaySetCursor(20, 75);
+            displayPrint(urlDisplay);
+            
+            // Current API
+            displaySetTextSize(1);
+            displaySetTextColor(COLOR_TEXT_GRAY);
+            displaySetCursor(20, 100);
+            displayPrint("Aktualny:");
+            displaySetCursor(20, 115);
+            String currentAPI = storageGetAPIUrl();
+            if (currentAPI.length() > 35) {
+                currentAPI = currentAPI.substring(0, 32) + "...";
+            }
+            displayPrint(currentAPI);
+            
+            // Instructions
+            displaySetTextColor(COLOR_TEXT_DIM);
+            displaySetCursor(20, 145);
+            displayPrint("Klawiatura pojawi sie ponizej");
+            displaySetCursor(20, 160);
+            displayPrint("OK: zapisz nowy URL");
+            displaySetCursor(20, 175);
+            displayPrint("CANCEL: anuluj");
+        } else {
+            // PIN change screen
+            displaySetTextSize(2);
+            displaySetTextColor(COLOR_TEXT_WHITE);
+            displaySetCursor(20, 60);
+            displayPrint("Nowy kod (11 cyfr):");
+            
+            // Display entered PIN
+            String pinDisplay = "";
+            for (int i = 0; i < newPIN.length(); i++) {
+                pinDisplay += "*";
+            }
+            for (int i = newPIN.length(); i < 11; i++) {
+                pinDisplay += "_";
+            }
+            displaySetTextSize(3);
+            displaySetTextColor(COLOR_ACCENT_GREEN);
+            displaySetCursor(60, 100);
+            displayPrint(pinDisplay);
+            
+            // Instructions
+            displaySetTextSize(1);
+            displaySetTextColor(COLOR_TEXT_DIM);
+            displaySetCursor(20, 160);
+            displayPrint("Dotknij cyfry 0-9");
+            displaySetCursor(20, 180);
+            displayPrint("Backspace: usuwa");
+            displaySetCursor(20, 200);
+            displayPrint("OK: zapisz nowy kod");
+        }
+        
+        g_ctx.needsRedraw = false;
+    }
+    
+    // Handle touch input
+    if (touchWasTouched()) {
+        int16_t x, y;
+        touchGetPoint(&x, &y);
+        
+        if (!changingPIN && !changingAPIUrl) {
+            // Main menu - check for option selection
+            if (y >= 45 && y <= 60) {
+                // Option 1: Change PIN
+                changingPIN = true;
+                newPIN = "";
+                g_ctx.needsRedraw = true;
+                buzzerBeepPattern(1, 100, 0);
+            } else if (y >= 65 && y <= 80) {
+                // Option 2: Toggle offline mode
+                bool currentMode = storageGetOfflineMode();
+                storageSetOfflineMode(!currentMode);
+                buzzerBeepPattern(1, 100, 0);
+                g_ctx.needsRedraw = true;
+                DEBUG_PRINTF("[SETTINGS] Offline mode toggled to: %s\n", !currentMode ? "ON" : "OFF");
+            } else if (y >= 85 && y <= 100) {
+                // Option 3: API Settings - open keyboard
+                changingAPIUrl = true;
+                newAPIUrl = storageGetAPIUrl();
+                g_ctx.needsRedraw = true;
+                buzzerBeepPattern(1, 100, 0);
+                // Initialize keyboard
+                screenKeyboardInit("Adres API");
+                screenKeyboardDraw();
+            } else if (y >= 105 && y <= 120) {
+                // Option 4: System info
+                displayClear(COLOR_BG_DARK);
+                displayDrawHeader("INFO SYSTEM");
+                displaySetTextSize(1);
+                displaySetTextColor(COLOR_TEXT_WHITE);
+                displaySetCursor(20, 60);
+                displayPrint("ID: " + storageGetDeviceID());
+                displaySetCursor(20, 80);
+                displayPrint("WiFi: " + storageGetWiFiSSID());
+                displaySetCursor(20, 100);
+                displayPrint("IP: " + wifiGetIP());
+                displaySetCursor(20, 120);
+                displayPrint("PSRAM: " + String(ESP.getPsramSize() / 1024) + " KB");
+                displaySetCursor(20, 140);
+                displayPrint("Free heap: " + String(ESP.getFreeHeap() / 1024) + " KB");
+                buzzerBeepPattern(1, 100, 0);
+                delay(5000);
+                g_ctx.needsRedraw = true;
+            } else if (y >= 125 && y <= 140) {
+                // Option 5: Factory reset (requires confirmation)
+                displayClear(COLOR_BG_DARK);
+                displayDrawHeader("RESET FABRYCZNY");
+                displayPrintCentered("Przytrzymaj 5s", 100, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                displayPrintCentered("aby potwierdzic", 120, FONT_SIZE_NORMAL, COLOR_ACCENT_RED);
+                
+                unsigned long startPress = millis();
+                bool confirmed = false;
+                
+                while (millis() - startPress < 5000) {
+                    if (!touchIsTouched()) break;
+                    
+                    // Show progress bar
+                    int progress = map(millis() - startPress, 0, 5000, 0, 200);
+                    displayFillRect(60, 160, progress, 20, COLOR_ACCENT_RED);
+                    delay(50);
+                    
+                    if (millis() - startPress >= 5000) {
+                        confirmed = true;
+                        break;
+                    }
+                }
+                
+                if (confirmed) {
+                    storageFactoryReset();  // This will restart device
+                } else {
+                    g_ctx.needsRedraw = true;
+                }
+            }
+        } else if (changingAPIUrl) {
+            // API URL change mode - use keyboard
+            int result = screenKeyboardHandleTouch(x, y);
+            
+            if (result == 1) {
+                // OK pressed - save API URL
+                newAPIUrl = screenKeyboardGetPassword();  // Reuse password getter
+                if (newAPIUrl.length() > 0) {
+                    if (storageSetAPIUrl(newAPIUrl)) {
+                        displayClear(COLOR_BG_DARK);
+                        displayPrintCentered("URL ZAPISANY", 100, FONT_SIZE_LARGE, COLOR_SUCCESS);
+                        buzzerBeepPattern(2, 200, 200);
+                        delay(2000);
+                    } else {
+                        displayPrintCentered("BLAD ZAPISU!", 180, FONT_SIZE_NORMAL, COLOR_ERROR);
+                        buzzerBeepPattern(3, 100, 100);
+                        delay(2000);
+                    }
+                }
+                screenKeyboardClear();
+                changingAPIUrl = false;
+                newAPIUrl = "";
+                g_ctx.needsRedraw = true;
+            } else if (result == -1) {
+                // Cancel pressed
+                screenKeyboardClear();
+                changingAPIUrl = false;
+                newAPIUrl = "";
+                g_ctx.needsRedraw = true;
+            }
+        } else {
+            // PIN change mode - reuse screen_pin keypad
+            screenPinHandleTouch(x, y);
+            
+            // Override behavior: capture PIN to newPIN instead of g_ctx.authData.pin
+            if (g_ctx.authData.pin.length() > 0) {
+                newPIN = g_ctx.authData.pin;
+                g_ctx.authData.pin = "";
+                
+                if (newPIN.length() == 11) {
+                    // Save new PIN
+                    if (storageSetSettingsPIN(newPIN)) {
+                        displayClear(COLOR_BG_DARK);
+                        displayPrintCentered("KOD ZMIENIONY", 100, FONT_SIZE_LARGE, COLOR_SUCCESS);
+                        buzzerBeepPattern(2, 200, 200);
+                        delay(2000);
+                        
+                        changingPIN = false;
+                        newPIN = "";
+                        g_ctx.needsRedraw = true;
+                    } else {
+                        displayPrintCentered("BLAD ZAPISU!", 180, FONT_SIZE_NORMAL, COLOR_ERROR);
+                        buzzerBeepPattern(3, 100, 100);
+                        delay(2000);
+                        newPIN = "";
+                        g_ctx.needsRedraw = true;
+                    }
+                }
+            }
+            
+            g_ctx.needsRedraw = true;
+        }
+    }
+    
+    // Exit on long press (3 seconds)
+    static unsigned long longPressStart = 0;
+    static bool longPressActive = false;
+    
+    if (touchIsTouched() && !changingPIN) {
+        if (!longPressActive) {
+            longPressActive = true;
+            longPressStart = millis();
+        }
+        
+        if (millis() - longPressStart >= 3000) {
+            DEBUG_PRINTLN("[SETTINGS] Exiting to IDLE");
+            changingPIN = false;
+            newPIN = "";
+            g_ctx.changeState(STATE_IDLE);
+            longPressActive = false;
+        }
+    } else {
+        longPressActive = false;
     }
 }

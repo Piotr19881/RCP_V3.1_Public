@@ -1,5 +1,6 @@
 #include "network/api_client.h"
 #include "../../include/config.h"
+#include "storage/preferences.h"
 #include <WiFi.h>
 #include <ArduinoHttpClient.h>
 #include <ArduinoJson.h>
@@ -54,17 +55,29 @@ bool apiSendAuth(const AuthData& auth, APIResponse& outResponse) {
         String payload;
         serializeJson(doc, payload);
 
+        // Get API URL from storage
+        String apiUrl = storageGetAPIUrl();  // Default: "www.promirbud.eu/faktury/api.php"
+        
+        // Parse URL into host and path
+        String host = apiUrl;
+        String path = "/";
+        int slashPos = apiUrl.indexOf('/');
+        if (slashPos >= 0) {
+            host = apiUrl.substring(0, slashPos);
+            path = apiUrl.substring(slashPos);
+        }
+
         if (attempt == 1) {
-            DEBUG_PRINTLN("[API] Sending request to /faktury/api.php");
+            DEBUG_PRINTF("[API] Sending request to %s%s\n", host.c_str(), path.c_str());
             DEBUG_PRINTF("[API] Payload: %s\n", payload.c_str());
         }
 
         WiFiClient wifiClient;
         wifiClient.setTimeout((API_TIMEOUT_MS / 1000)); // Use API_TIMEOUT_MS in seconds
-        HttpClient client(wifiClient, "www.promirbud.eu", 80);
+        HttpClient client(wifiClient, host.c_str(), 80);
 
         client.beginRequest();
-        client.post("/faktury/api.php");
+        client.post(path.c_str());
         client.sendHeader("Content-Type", "application/json");
         client.sendHeader("Connection", "close");
         client.sendHeader("Content-Length", payload.length());

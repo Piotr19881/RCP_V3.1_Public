@@ -40,6 +40,18 @@
 // Safe GPIO on ESP32-S3-DevKitC-1 not used elsewhere
 #define BUZZER_PIN   2
 
+// SD Card (SD_MMC 4-bit mode for offline mode)
+#define SD_MMC_CMD      14
+#define SD_MMC_CLK      48
+#define SD_MMC_D0       47
+#define SD_MMC_D1       45
+#define SD_MMC_D2       46
+#define SD_MMC_D3       3
+
+// SD Card Configuration
+#define SD_MOUNT_POINT  "/sdcard"
+#define SD_MAX_FILES    5
+
 // Camera (OV2640 - ESP32S3_EYE Pinout)
 // Based on standard ESP32-S3-EYE configuration
 #define CAM_PWDN     -1  // Power down
